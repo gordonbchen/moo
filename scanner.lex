@@ -32,8 +32,9 @@ NUMBER   {DIGIT}+
 \>=                   { return GEQ;}
 &&                    { return TAND;}
 \|\|                  { return TOR;}
-\-\>                  { return TARROW; }
-(\(|\)|\+|\-|\*|\/|;|\{|\}|=|,|!|\<|\>|\_) { return yytext[0];}
+\-\>                  { return TARROW;}
+\(\)                  { return TUNIT;}
+(\(|\)|\+|\-|\*|\/|:|;|\{|\}|=|,|!|\<|\>|\_) { return yytext[0];}
 if                    { return TIF;}
 then                  { return TTHEN;}
 else                  { return TELSE;}
@@ -41,6 +42,9 @@ true                  { return TRUE;}
 false                 { return FALSE;}
 int                   { return TINT;}
 bool                  { return TBOOL;}
+func                  { return TFUNC;}
+let                   { return TLET;}
+
 {ID} {
    yylval->id = strdup(yytext); // must copy the string. Can't use the constant.
    return TID;

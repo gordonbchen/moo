@@ -14,7 +14,7 @@ let fact: int -> int = func n {
 
 // Closures and captures.
 let foo: () -> (int -> int) = func _ {
-  let x = 5;
+  let x : int = 5;
   let f: int -> int = func y {
     plus x y
   };

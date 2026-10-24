@@ -13,22 +13,6 @@
 %union {
     int   val;
     char *id;
-
-    AST::Type *type;
-
-    AST::Expr *expr;
-    std::list<AST::Expr *> *exprs;
-
-    AST::Stmt *stmt;
-    std::list<AST::Stmt *> *stmts;
-
-    AST::Decl *decl;
-    std::list<AST::Decl *> *decls;
-
-    AST::Class *ast_class;
-    std::list<AST::Class *> *classes;
-
-    AST::Program *program;
 }
 
 %{
@@ -43,162 +27,104 @@
 %define api.pure
 %define parse.error detailed
 %parse-param { Parser& parser }
-%expect 1  // we can deal with 1 shift-reduce (dangling else)
 
 %token <val> NUMBER TRUE FALSE
-%token <id>  TID THIS
-%token <smb> TIF TELSE TEQ NEQ TAND TOR TNEW  TINT TBOOL TVOID TDB
-%token <smb> TRETURN TWHILE TCLASS TEXTENDS
+%token <id>  TID
+%token <smb> TIF TTHEN TELSE TEQ NEQ TAND TOR TINT TBOOL TUNIT TFUNC TLET
 
 %left TOR
 %left TAND
-%left '<' '>' LEQ GEQ
 %left TEQ NEQ
+%nonassoc '<' '>' LEQ GEQ
 %left '+' '-'
 %left '*' '/'
-%left '!'
-%left '('
-%left '['
-%left '.'
-
-%type <type>    type real_type
-
-%type <expr>    lvalue expr
-%type <exprs>   actuals opt_actuals
-
-%type <stmt>    statement statement_block if opt_else
-%type <stmts>   opt_statements
-
-%type <decl>    formal decl
-%type <decls>   formals opt_formals opt_decls
-
-%type <ast_class> classDecl
-%type <classes>   classList
-
-%type <program> program
+%precedence  '!'
+%right TARROW
 
 
 %%
-Top: program { parser.saveRoot($1); };
+Top: program;
 
-program: classList         { $$ = new AST::Program($1); };
-
-classList:
-    classDecl              { $$ = new std::list<AST::Class *>{$1}; }
-  | classList classDecl    { $1->push_back($2); $$ = $1; }
-  ;
-classDecl:
-    TCLASS TID '{' opt_decls '}' ';'                  { $$ = new AST::BClass($2, $4); }
-  | TCLASS TID TEXTENDS TID '{' opt_decls '}' ';'     { $$ = new AST::DClass($2, $4, $6); }
+program:
+    binding
+  | program binding
   ;
 
-opt_decls:
-    %empty            { $$ = new std::list<AST::Decl *>(); }
-  | opt_decls decl    { $1->push_back($2); $$ = $1; }
-  ;
-decl:
-    type TID ';'                                   { $$ = new AST::Attribute($1, $2); }
-  | type TID '(' opt_formals ')' statement_block   { $$ = new AST::Method($1, $2, $4, $6); }
-  | TID '(' opt_formals ')' statement_block        { $$ = new AST::Constructor($1, $3, $5); }
+func:
+    TFUNC params block
   ;
 
-opt_formals:
-    %empty                  { $$ = new std::list<AST::Decl *>(); }
-  | formals                 { $$ = $1; }
-  ;
-formals:
-    formal                  { $$ = new std::list<AST::Decl *>{$1}; }
-  | formals ',' formal      { $1->push_back($3); $$ = $1; }
-  ;
-formal: type TID            { $$ = new AST::Formal($1, $2); };
-
-
-statement:
-    expr ';'                              { $$ = new AST::StmtExpr($1); }
-  // TODO: why are some things TID vs Identifier?
-  | type TID ';'                          { $$ = new AST::StmtLocalDecl($1, new AST::Identifier($2)); }
-  | lvalue '=' expr ';'                   { $$ = new AST::StmtAssign($1, $3); }
-  | statement_block                       { $$ = $1; }
-  | TWHILE '(' expr ')' statement         { $$ = new AST::While($3, $5); }
-  | if                                    { $$ = $1; }
-  | TRETURN expr ';'                      { $$ = new AST::Return($2); }
-  | ';'                                   { $$ = new AST::Stmt(); }
+params:
+    param
+  | params param;
+param:
+    TID
+  | '_'
   ;
 
-statement_block: '{' opt_statements '}'   { $$ = new AST::Block($2); };
+block:
+    '{' opt_statements expr '}'
+  ;
 opt_statements:
-    %empty                                { $$ = new std::list<AST::Stmt *>(); }
-  | opt_statements statement              { $1->push_back($2); $$ = $1; }
+    %empty
+  | opt_statements statement
+  ;
+statement:
+    binding
+  | expr ';'
   ;
 
-if:
-  TIF '(' expr ')' statement opt_else     { $$ = new AST::IfTE($3, $5, $6); };
-opt_else:
-    %empty                                { $$ = nullptr; }
-  | TELSE statement                       { $$ = $2; }
+binding:
+    TLET TID ':' type '=' expr ';'
   ;
-
+type:
+    TINT
+  | TBOOL
+  | TUNIT
+  | TID
+  | '(' type ')'
+  | type TARROW type
+  ;
 
 expr:
-    expr TOR expr                    { $$ = new AST::Or($1, $3); }
-  | expr TAND expr                   { $$ = new AST::And($1, $3); }
-
-  | expr '<' expr                    { $$ = new AST::LThen($1, $3); }
-  | expr '>' expr                    { $$ = new AST::GThen($1, $3); }
-  | expr LEQ expr                    { $$ = new AST::LEThen($1, $3); }
-  | expr GEQ expr                    { $$ = new AST::GEThen($1, $3); }
-
-  | expr TEQ expr                    { $$ = new AST::Equal($1, $3); }
-  | expr NEQ expr                    { $$ = new AST::NEqual($1, $3); }
-
-  | expr '+' expr                    { $$ = new AST::Add($1, $3); }
-  | expr '-' expr                    { $$ = new AST::Sub($1, $3); }
-
-  | expr '*' expr                    { $$ = new AST::Mul($1, $3); }
-  | expr '/' expr                    { $$ = new AST::Div($1, $3); }
-
-  | '!' expr                         { $$ = new AST::Not($2); }
-  | '-' expr                         { $$ = new AST::Opposite($2); }
-
-  | NUMBER                           { $$ = new AST::Number($1); }
-  | TRUE                             { $$ = new AST::Boolean(1); }
-  | FALSE                            { $$ = new AST::Boolean(0); }
-  | '(' expr ')'                     { $$ = $2; }
-  | lvalue                           { $$ = $1; }
-  | TNEW TID '(' opt_actuals ')'     { $$ = new AST::InstantiateObject(new AST::Identifier($2), $4); }
-  | TNEW type '[' expr ']'           { $$ = new AST::InstantiateArray($2, $4); }
+    TIF expr TTHEN expr TELSE expr
+  | binary
   ;
 
-
-lvalue:
-    TID                                  { $$ = new AST::Identifier($1); }
-  | lvalue '.' TID                       { $$ = new AST::Deref($1, $3); }
-  | lvalue '.' TID '(' opt_actuals ')'
-    {$$ = new AST::MthCall(new AST::Deref($1, $3), $5); }
-  | TID '(' opt_actuals ')'
-    {$$ = new AST::MthCall(new AST::Deref(new AST::Identifier("this"), $1), $3); }
-  | lvalue '[' expr ']'                  { $$ = new AST::ArrayIndex($1, $3); }
-  | THIS                                 { $$ = new AST::Identifier("this"); }
+binary:
+    binary TOR binary
+  | binary TAND binary
+  | binary TEQ binary
+  | binary NEQ binary
+  | binary '<' binary
+  | binary '>' binary
+  | binary LEQ binary
+  | binary GEQ binary
+  | binary '+' binary
+  | binary '-' binary
+  | binary '*' binary
+  | binary '/' binary
+  | unary
   ;
 
-opt_actuals:
-    %empty                    { $$ = new std::list<AST::Expr *>(); }
-  | actuals                   { $$ = $1; }
-  ;
-actuals:
-    expr                      { $$ = new std::list<AST::Expr *>{$1}; }
-  | actuals ',' expr          { $1->push_back($3); $$ = $1; }
+unary:
+    '!' unary
+  | apply
   ;
 
-
-type:
-    real_type        { $$ = $1; }
-  | real_type TDB    { $$ = new AST::TypeArray($1); }
+apply:
+    apply atom
+  | atom
   ;
-real_type:
-    TINT             { $$ = new AST::TypeInt(); }
-  | TBOOL            { $$ = new AST::TypeBool(); }
-  | TVOID            { $$ = new AST::TypeVoid(); }
-  | TID              { $$ = new AST::TypeClass(new AST::Identifier($1)); }
+
+atom:
+    NUMBER
+  | TRUE
+  | FALSE
+  | TUNIT
+  | TID
+  | '(' expr ')'
+  | block
+  | func
   ;
 %%
