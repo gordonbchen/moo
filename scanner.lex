@@ -27,28 +27,20 @@ NUMBER   {DIGIT}+
 }
 
 ==                    { return TEQ;}
-\<                    { return '<';}
-\>                    { return '>';}
+!=                    { return NEQ;}
 \<=                   { return LEQ;}
 \>=                   { return GEQ;}
-!=                    { return NEQ;}
 &&                    { return TAND;}
 \|\|                  { return TOR;}
-\[\]                  { return TDB;}
-(\[|\]|\(|\)|\+|\-|\*|\/|;|\{|\}|=|\.|,|!) { return yytext[0];}
+\-\>                  { return TARROW; }
+(\(|\)|\+|\-|\*|\/|;|\{|\}|=|,|!|\<|\>|\_) { return yytext[0];}
 if                    { return TIF;}
+then                  { return TTHEN;}
 else                  { return TELSE;}
-class                 { return TCLASS;}
-extends               { return TEXTENDS;}
-while                 { return TWHILE;}
-return                { return TRETURN;}
-this                  { return THIS;}
 true                  { return TRUE;}
 false                 { return FALSE;}
 int                   { return TINT;}
 bool                  { return TBOOL;}
-void                  { return TVOID;}
-new                   { return TNEW;}
 {ID} {
    yylval->id = strdup(yytext); // must copy the string. Can't use the constant.
    return TID;
