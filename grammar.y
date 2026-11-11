@@ -41,9 +41,22 @@
 %precedence  '!'
 %right TARROW
 
+%type <program> program
+%type <bindings> bindings
+
+%type <params> params
+%type <param> param
+
+%type <block> block
+%type <statements> opt_statements
+%type <statement> binding statement
+%type <type> type
+%type <expr> atom apply unary binary expr func
+
+
 
 %%
-Top: program;
+Top: program { parser.saveRoot($1); };
 
 program:
     binding
@@ -81,7 +94,6 @@ type:
     TINT
   | TBOOL
   | TUNIT
-  | TID
   | '(' type ')'
   | type TARROW type
   ;
@@ -109,6 +121,7 @@ binary:
 
 unary:
     '!' unary
+  | '-' unary
   | apply
   ;
 
