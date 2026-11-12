@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 set(CMAKE_CXX_COMPILER "clang++")
-project(nightfury CXX C)
+project(mooc CXX C)
 
 if (NOT CMAKE_BUILD_TYPE)
    set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type" FORCE)
@@ -70,26 +70,26 @@ add_flex_bison_dependency(MyLexer MyParser)
 # ------------------------------------------------------------------------------
 # Target Definition
 # ------------------------------------------------------------------------------
-add_executable(nightfury
+add_executable(mooc
   ast.C           main.C          parser.C
   ${BISON_MyParser_OUTPUTS}
   ${FLEX_MyLexer_OUTPUTS}
 )
 
 # Attach LLVM include directories to the target
-target_include_directories(nightfury PRIVATE
+target_include_directories(mooc PRIVATE
   ${LLVM_INCLUDE_DIRS}
   ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
 # Link mapped LLVM libraries to your executable
-target_link_libraries(nightfury PRIVATE LLVM)
+target_link_libraries(mooc PRIVATE LLVM)
 
 find_package(Doxygen)
 
 if(DOXYGEN_FOUND)
     # Optional: Customize Doxygen configuration variables
-    set(DOXYGEN_PROJECT_NAME "Nightfury")
+    set(DOXYGEN_PROJECT_NAME "mooc")
     set(DOXYGEN_GENERATE_HTML YES)
     set(DOXYGEN_GENERATE_MAN NO)
     

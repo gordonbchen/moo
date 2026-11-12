@@ -13,12 +13,13 @@
     yylloc_param->last_column = yycolumn + yyleng - 1; \
     yycolumn += yyleng;
 %}
-DIGIT    [0-9]
-ID       [a-zA-Z_][a-zA-Z0-9_]*
-NUMBER   {DIGIT}+
 
 %option yylineno
 %option noyywrap
+
+DIGIT    [0-9]
+ID       [a-zA-Z_][a-zA-Z0-9_]*
+NUMBER   {DIGIT}+
 %%
 
 {NUMBER}  {
@@ -30,28 +31,33 @@ NUMBER   {DIGIT}+
 !=                    { return NEQ;}
 \<=                   { return LEQ;}
 \>=                   { return GEQ;}
+
 &&                    { return TAND;}
 \|\|                  { return TOR;}
+
 \-\>                  { return TARROW;}
 \(\)                  { return TUNIT;}
-(\(|\)|\+|\-|\*|\/|:|;|\{|\}|=|,|!|\<|\>|\_) { return yytext[0];}
+
+(\(|\)|\+|\-|\*|\/|:|;|\{|\}|=|!|\<|\>|\_) { return yytext[0];}
+
 if                    { return TIF;}
 then                  { return TTHEN;}
 else                  { return TELSE;}
+
 true                  { return TRUE;}
 false                 { return FALSE;}
+
 int                   { return TINT;}
 bool                  { return TBOOL;}
+
 func                  { return TFUNC;}
 let                   { return TLET;}
 
 {ID} {
-   yylval->id = strdup(yytext); // must copy the string. Can't use the constant.
+   yylval->id = strdup(yytext); // must copy string.
    return TID;
 }
 
-[ \t]*  ;
-\n      { yycolumn = 1;}
-
-\/\/.*\n { yycolumn = 1;}
-
+[ \t]+    {}
+\n        { yycolumn = 1;}
+\/\/.*\n  { yycolumn = 1;}

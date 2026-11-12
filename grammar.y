@@ -63,6 +63,20 @@ program:
   | program binding
   ;
 
+binding:
+    TLET TID opt_type_annot '=' expr ';'
+  ;
+opt_type_annot:
+  | %empty
+  | ':' type
+type:
+    TINT
+  | TBOOL
+  | TUNIT
+  | '(' type ')'
+  | type TARROW type
+  ;
+
 func:
     TFUNC params block
   ;
@@ -72,6 +86,7 @@ params:
   | params param;
 param:
     TID
+  | TUNIT
   | '_'
   ;
 
@@ -87,16 +102,6 @@ statement:
   | expr ';'
   ;
 
-binding:
-    TLET TID ':' type '=' expr ';'
-  ;
-type:
-    TINT
-  | TBOOL
-  | TUNIT
-  | '(' type ')'
-  | type TARROW type
-  ;
 
 expr:
     TIF expr TTHEN expr TELSE expr
