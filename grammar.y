@@ -78,11 +78,11 @@ Top: bindings                        { parser.saveRoot(new AST::Program($1)); }
 
 bindings:
     %empty                           { $$ = new std::vector<Binding*>(); }
-  | bindings binding                 { $$ = $1->push_back($2); }
+  | bindings binding                 { $1->push_back($2); $$ = $1; }
   ;
 
 binding:
-    TLET TID opt_types '=' expr ';'  { $$ = new Binding($2, $3, $5); }
+    TLET TID opt_types '=' expr ';'  { $$ = new AST::Binding($2, $3, $5); }
   ;
 opt_types:
     %empty                           { $$ = nullptr; }
@@ -97,12 +97,12 @@ type:
   ;
 
 opt_params:
-    %empty                           { $$ = new std::vector<Param*>(); }
-  | opt_params param                 { $$ = $1->push_back($2); }
+    %empty                           { $$ = new std::vector<AST::Param*>(); }
+  | opt_params param                 { $1->push_back($2); $$ = $1; }
   ;
 param:
     TID                              { $$ = new AST::NamedParam($1); }
-  | TUNIT                            { $$ = new AST::UnitParam(): }
+  | TUNIT                            { $$ = new AST::UnitParam(); }
   | '_'                              { $$ = new AST::HoleParam(); }
   ;
 
@@ -111,7 +111,7 @@ block:
   ;
 opt_stmts:
     %empty                           { $$ = new std::vector<AST::Stmt*>(); }
-  | opt_stmts stmt                   { $$ = $1->push_back($2); }
+  | opt_stmts stmt                   { $1->push_back($2); $$ = $1; }
   ;
 stmt:
     binding                          { $$ = $1; }
@@ -120,7 +120,7 @@ stmt:
 
 
 expr:
-    TIF expr TTHEN expr TELSE expr   { $$ = new AST::IfThenElse($2, $4, $6); }
+    TIF expr TTHEN expr TELSE expr   { $$ = new AST::IfTE($2, $4, $6); }
   | binary                           { $$ = $1; }
   ;
 
@@ -132,7 +132,7 @@ binary:
   | binary '<' binary                { $$ = new AST::LT($1, $3); }
   | binary '>' binary                { $$ = new AST::GT($1, $3); }
   | binary LEQ binary                { $$ = new AST::LTE($1, $3); }
-  | binary GEQ binary                { $$ = new AST::GTW($1, $3); }
+  | binary GEQ binary                { $$ = new AST::GTE($1, $3); }
   | binary '+' binary                { $$ = new AST::Add($1, $3); }
   | binary '-' binary                { $$ = new AST::Sub($1, $3); }
   | binary '*' binary                { $$ = new AST::Mul($1, $3); }
