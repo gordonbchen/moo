@@ -38,7 +38,7 @@ INT      {DIGIT}+
 \-\>                  { return TARROW;}
 \(\)                  { return TUNIT;}
 
-(\(|\)|\+|\-|\*|\/|:|;|\{|\}|=|!|\<|\>|\_) { return yytext[0];}
+(\(|\)|\+|\-|\*|\/|:|;|\{|\}|=|!|\<|\>) { return yytext[0];}
 
 if                    { return TIF;}
 then                  { return TTHEN;}

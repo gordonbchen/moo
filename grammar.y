@@ -103,7 +103,6 @@ opt_params:
 param:
     TID                              { $$ = new AST::NamedParam($1); }
   | TUNIT                            { $$ = new AST::UnitParam(); }
-  | '_'                              { $$ = new AST::HoleParam(); }
   ;
 
 block:
