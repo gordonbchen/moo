@@ -13,6 +13,21 @@
 %union {
     int   val;
     char *id;
+
+    std::vector<AST::Binding*>* bindings;
+    AST::Binding* binding;
+
+    std::vector<AST::Type*>* opt_types;
+    AST::Type* type;
+
+    std::vector<AST::Param*>* opt_params;
+    AST::Param* param;
+
+    AST::Block* block;
+    std::vector<AST::Stmt*>* opt_stmts;
+    AST::Stmt* stmt;
+
+    AST::Expr* expr;
 }
 
 %{
@@ -28,7 +43,7 @@
 %define parse.error detailed
 %parse-param { Parser& parser }
 
-%token <val> NUMBER TRUE FALSE
+%token <val> INT TRUE FALSE
 %token <id>  TID
 %token <smb> TIF TTHEN TELSE TEQ NEQ TAND TOR TINT TBOOL TUNIT TFUNC TLET
 
@@ -41,108 +56,109 @@
 %precedence  '!'
 %right TARROW
 
-%type <program> program
 %type <bindings> bindings
+%type <binding> binding
 
-%type <params> params
+%type <opt_types> opt_types
+%type <type> type
+
+%type <opt_params> opt_params
 %type <param> param
 
 %type <block> block
-%type <statements> opt_statements
-%type <statement> binding statement
-%type <type> type
-%type <expr> atom apply unary binary expr func
+%type <opt_stmts> opt_stmts
+%type <stmt> stmt
 
-
-
+%type <expr> atom apply unary binary expr
 %%
-Top: program { parser.saveRoot($1); };
 
-program:
-    binding
-  | program binding
+
+Top: bindings                        { parser.saveRoot(new AST::Program($1)); }
+   ;
+
+bindings:
+    %empty                           { $$ = new std::vector<Binding*>(); }
+  | bindings binding                 { $$ = $1->push_back($2); }
   ;
 
 binding:
-    TLET TID opt_type_annot '=' expr ';'
+    TLET TID opt_types '=' expr ';'  { $$ = new Binding($2, $3, $5); }
   ;
-opt_type_annot:
-  | %empty
-  | ':' type
+opt_types:
+    %empty                           { $$ = nullptr; }
+  | ':' type                         { $$ = $2; }
+  ;
 type:
-    TINT
-  | TBOOL
-  | TUNIT
-  | '(' type ')'
-  | type TARROW type
+    TINT                             { $$ = new AST::IntType(); }
+  | TBOOL                            { $$ = new AST::BoolType(); }
+  | TUNIT                            { $$ = new AST::UnitType(); }
+  | '(' type ')'                     { $$ = $2; }
+  | type TARROW type                 { $$ = new AST::TypeFunc($1, $3); }
   ;
 
-func:
-    TFUNC params block
+opt_params:
+    %empty                           { $$ = new std::vector<Param*>(); }
+  | opt_params param                 { $$ = $1->push_back($2); }
   ;
-
-params:
-    param
-  | params param;
 param:
-    TID
-  | TUNIT
-  | '_'
+    TID                              { $$ = new AST::NamedParam($1); }
+  | TUNIT                            { $$ = new AST::UnitParam(): }
+  | '_'                              { $$ = new AST::HoleParam(); }
   ;
 
 block:
-    '{' opt_statements expr '}'
+    '{' opt_stmts expr '}'           { $$ = new AST::Block($2, $3); }
   ;
-opt_statements:
-    %empty
-  | opt_statements statement
+opt_stmts:
+    %empty                           { $$ = new std::vector<AST::Stmt*>(); }
+  | opt_stmts stmt                   { $$ = $1->push_back($2); }
   ;
-statement:
-    binding
-  | expr ';'
+stmt:
+    binding                          { $$ = $1; }
+  | expr ';'                         { $$ = new AST::ExprStmt($1); }
   ;
 
 
 expr:
-    TIF expr TTHEN expr TELSE expr
-  | binary
+    TIF expr TTHEN expr TELSE expr   { $$ = new AST::IfThenElse($2, $4, $6); }
+  | binary                           { $$ = $1; }
   ;
 
 binary:
-    binary TOR binary
-  | binary TAND binary
-  | binary TEQ binary
-  | binary NEQ binary
-  | binary '<' binary
-  | binary '>' binary
-  | binary LEQ binary
-  | binary GEQ binary
-  | binary '+' binary
-  | binary '-' binary
-  | binary '*' binary
-  | binary '/' binary
-  | unary
+    binary TOR binary                { $$ = new AST::Or($1, $3); }
+  | binary TAND binary               { $$ = new AST::And($1, $3); }
+  | binary TEQ binary                { $$ = new AST::EQ($1, $3); }
+  | binary NEQ binary                { $$ = new AST::NE($1, $3); }
+  | binary '<' binary                { $$ = new AST::LT($1, $3); }
+  | binary '>' binary                { $$ = new AST::GT($1, $3); }
+  | binary LEQ binary                { $$ = new AST::LTE($1, $3); }
+  | binary GEQ binary                { $$ = new AST::GTW($1, $3); }
+  | binary '+' binary                { $$ = new AST::Add($1, $3); }
+  | binary '-' binary                { $$ = new AST::Sub($1, $3); }
+  | binary '*' binary                { $$ = new AST::Mul($1, $3); }
+  | binary '/' binary                { $$ = new AST::Div($1, $3); }
+  | unary                            { $$ = $1; }
   ;
 
 unary:
-    '!' unary
-  | '-' unary
-  | apply
+    '!' unary                        { $$ = new AST::Not($2); }
+  | '-' unary                        { $$ = new AST::Negate($2); }
+  | apply                            { $$ = $1; }
   ;
 
 apply:
-    apply atom
-  | atom
+    apply atom                       { $$ = new AST::Apply($1, $2); }
+  | atom                             { $$ = $1; }
   ;
 
 atom:
-    NUMBER
-  | TRUE
-  | FALSE
-  | TUNIT
-  | TID
-  | '(' expr ')'
-  | block
-  | func
+    INT                              { $$ = new AST::Int($1); }
+  | TRUE                             { $$ = new AST::Bool(true); }
+  | FALSE                            { $$ = new AST::Bool(false); }
+  | TUNIT                            { $$ = new AST::Unit(); }
+  | TID                              { $$ = new AST::Identifier($1); }
+  | '(' expr ')'                     { $$ = $2; }
+  | block                            { $$ = $1; }
+  | TFUNC opt_params block           { $$ = new AST::Func($2, $3); }
   ;
 %%

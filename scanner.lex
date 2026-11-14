@@ -19,12 +19,12 @@
 
 DIGIT    [0-9]
 ID       [a-zA-Z_][a-zA-Z0-9_]*
-NUMBER   {DIGIT}+
+INT      {DIGIT}+
 %%
 
-{NUMBER}  {
+{INT}  {
    yylval->val = atoi(yytext);
-   return NUMBER;
+   return INT;
 }
 
 ==                    { return TEQ;}
