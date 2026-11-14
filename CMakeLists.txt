@@ -71,7 +71,7 @@ add_flex_bison_dependency(MyLexer MyParser)
 # Target Definition
 # ------------------------------------------------------------------------------
 add_executable(mooc
-  ast.C           main.C          parser.C
+  main.C          parser.C
   ${BISON_MyParser_OUTPUTS}
   ${FLEX_MyLexer_OUTPUTS}
 )
