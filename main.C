@@ -4,12 +4,8 @@
  *
  * Coordinates parsing, semantic analysis, and code generation phases.
  */
-
 #include <iostream>
-
 #include "parser.H"
-
-using namespace std;
 
 /**
  * @brief Main execution function.
@@ -32,22 +28,22 @@ int main(int argc, char *argv[]) {
     Parser p;
     p.run(fn);
 
-    // // Retrieve the root of the Abstract Syntax Tree (AST)
-    // AST::Node *root = p.getRoot();
-    //
-    // if (root) {
-    //     try {
-    //         root->print(std::cout);
-    //     } catch (int ec) {
-    //         // Return error code if an exception occurs during compilation
-    //         delete root;
-    //         return ec;
-    //     }
-    // }
-    // else {
-    //     std::cout << "couldn't parse" << std::endl;
-    // }
-    //
-    // delete root;
+    // Retrieve the root of the Abstract Syntax Tree (AST)
+    AST::Node *root = p.getRoot();
+
+    if (root) {
+        try {
+            std::cout << *root << '\n';
+        } catch (int ec) {
+            // Return error code if an exception occurs during compilation
+            delete root;
+            return ec;
+        }
+    }
+    else {
+        std::cout << "couldn't parse" << std::endl;
+    }
+
+    delete root;
     return 0;
 }
