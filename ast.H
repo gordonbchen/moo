@@ -156,23 +156,13 @@ class ExprStmt : public Stmt {
     }
 };
 
-class Block : public Expr {
-    std::vector<std::shared_ptr<Stmt>> stmts;
+class StmtThenExpr: public Expr {
+    std::shared_ptr<Stmt> stmt;
     std::shared_ptr<Expr> expr;
   public:
-    Block(std::vector<Stmt*>* _stmts, Expr* _expr) : expr(_expr) {
-        stmts.reserve(_stmts->size());
-        for (Stmt* stmt : *_stmts) {
-            stmts.emplace_back(stmt);
-        }
-        delete _stmts;
-    }
+    StmtThenExpr(Stmt* _stmt, Expr* _expr) : stmt(_stmt), expr(_expr) {}
     std::ostream& print(std::ostream& os) const override {
-        os << "{\n";
-        for (std::size_t i = 0; i < stmts.size(); ++i) {
-            os << *stmts[i];
-        }
-        return os << *expr << "\n}";
+        return os << *stmt << *expr;
     }
 };
 
@@ -192,9 +182,9 @@ class UnitParam : public Param {
 
 class Func : public Expr {
     std::vector<std::shared_ptr<Param>> params;
-    std::shared_ptr<Block> block;
+    std::shared_ptr<Expr> expr;
   public:
-    Func(std::vector<Param*>* _params, Block* _block) : block(_block) {
+    Func(std::vector<Param*>* _params, Expr* _expr) : expr(_expr) {
         params.reserve(_params->size());
         for (Param* param : *_params) {
             params.emplace_back(param);
@@ -207,7 +197,7 @@ class Func : public Expr {
             if (i) os << ", ";
             os << *params[i];
         }
-        return os << ' ' << *block;
+        return os << " (\n" << *expr << "\n)";
     }
 };
 
