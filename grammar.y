@@ -119,24 +119,24 @@ expr:
   ;
 
 binary:
-    binary TOR binary                    { $$ = new AST::Or($1, $3); }
-  | binary TAND binary                   { $$ = new AST::And($1, $3); }
-  | binary TEQ binary                    { $$ = new AST::EQ($1, $3); }
-  | binary NEQ binary                    { $$ = new AST::NEQ($1, $3); }
-  | binary '<' binary                    { $$ = new AST::LT($1, $3); }
-  | binary '>' binary                    { $$ = new AST::GT($1, $3); }
-  | binary LEQ binary                    { $$ = new AST::LTE($1, $3); }
-  | binary GEQ binary                    { $$ = new AST::GTE($1, $3); }
-  | binary '+' binary                    { $$ = new AST::Add($1, $3); }
-  | binary '-' binary                    { $$ = new AST::Sub($1, $3); }
-  | binary '*' binary                    { $$ = new AST::Mul($1, $3); }
-  | binary '/' binary                    { $$ = new AST::Div($1, $3); }
+    binary TOR binary                    { $$ = new AST::IfTE($1, new AST::Bool(true), $3); }
+  | binary TAND binary                   { $$ = new AST::IfTE($1, $3, new AST::Bool(false)); }
+  | binary TEQ binary                    { $$ = AST::get_binary_call("__eq", $1, $3); }
+  | binary NEQ binary                    { $$ = AST::get_binary_call("__neq", $1, $3); }
+  | binary '<' binary                    { $$ = AST::get_binary_call("__lt", $1, $3); }
+  | binary '>' binary                    { $$ = AST::get_binary_call("__gt", $1, $3); }
+  | binary LEQ binary                    { $$ = AST::get_binary_call("__lte", $1, $3); }
+  | binary GEQ binary                    { $$ = AST::get_binary_call("__gte", $1, $3); }
+  | binary '+' binary                    { $$ = AST::get_binary_call("__add", $1, $3); }
+  | binary '-' binary                    { $$ = AST::get_binary_call("__sub", $1, $3); }
+  | binary '*' binary                    { $$ = AST::get_binary_call("__mul", $1, $3); }
+  | binary '/' binary                    { $$ = AST::get_binary_call("__div", $1, $3); }
   | unary                                { $$ = $1; }
   ;
 
 unary:
-    '!' unary                            { $$ = new AST::Not($2); }
-  | '-' unary                            { $$ = new AST::Negate($2); }
+    '!' unary                            { $$ = AST::get_unary_call("__not", $2); }
+  | '-' unary                            { $$ = AST::get_binary_call("__sub",new AST::Int(0),$2); }
   | apply                                { $$ = $1; }
   ;
 

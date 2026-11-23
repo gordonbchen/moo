@@ -58,82 +58,14 @@ class Apply : public Expr {
     }
 };
 
-class Unary : public Expr {
-    std::string op;
-    std::shared_ptr<Expr> expr;
-  public:
-    Unary(const char* _op, Expr* _expr) : op(_op), expr(_expr) {}
-    std::ostream& print(std::ostream& os) const override {
-        return os << '(' << op << *expr << ')';
-    }
-};
-class Negate : public Unary {
-  public:
-    Negate(Expr* _expr) : Unary("-", _expr) {}
-};
-class Not : public Unary {
-  public:
-    Not(Expr* _expr) : Unary("!", _expr) {}
-};
-
-class Binary : public Expr {
-    std::string op;
-    std::shared_ptr<Expr> left;
-    std::shared_ptr<Expr> right;
-  public:
-    Binary(const char* _op, Expr* _left, Expr* _right) : op(_op), left(_left), right(_right) {}
-    std::ostream& print(std::ostream& os) const override {
-        return os << '(' << *left << ' ' << op << ' ' << *right << ')';
-    }
-};
-class Or : public Binary {
-  public:
-    Or(Expr* _left, Expr* _right) : Binary("or", _left, _right) {}
-};
-class And : public Binary {
-  public:
-    And(Expr* _left, Expr* _right) : Binary("and", _left, _right) {}
-};
-class EQ : public Binary {
-  public:
-    EQ(Expr* _left, Expr* _right) : Binary("==", _left, _right) {}
-};
-class NEQ : public Binary {
-  public:
-    NEQ(Expr* _left, Expr* _right) : Binary("!=", _left, _right) {}
-};
-class LT : public Binary {
-  public:
-    LT(Expr* _left, Expr* _right) : Binary("<", _left, _right) {}
-};
-class GT : public Binary {
-  public:
-    GT(Expr* _left, Expr* _right) : Binary(">", _left, _right) {}
-};
-class LTE : public Binary {
-  public:
-    LTE(Expr* _left, Expr* _right) : Binary("<=", _left, _right) {}
-};
-class GTE : public Binary {
-  public:
-    GTE(Expr* _left, Expr* _right) : Binary(">=", _left, _right) {}
-};
-class Add : public Binary {
-  public:
-    Add(Expr* _left, Expr* _right) : Binary("+", _left, _right) {}
-};
-class Sub : public Binary {
-  public:
-    Sub(Expr* _left, Expr* _right) : Binary("-", _left, _right) {}
-};
-class Mul : public Binary {
-  public:
-    Mul(Expr* _left, Expr* _right) : Binary("*", _left, _right) {}
-};
-class Div : public Binary {
-  public:
-    Div(Expr* _left, Expr* _right) : Binary("/", _left, _right) {}
-};
+static Expr* get_unary_call(const char* op_name, Expr* expr) {
+    Identifier* op = new Identifier(op_name);
+    return new Apply(op, expr);
+}
+static Expr* get_binary_call(const char* op_name, Expr* left, Expr* right) {
+    Identifier* op = new Identifier(op_name);
+    return new Apply(new Apply(op, left), right);
+}
 
 class IfTE : public Expr {
     std::shared_ptr<Expr> cond;
