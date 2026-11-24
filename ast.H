@@ -4,17 +4,21 @@
 #include <cstdlib>
 #include <memory>
 #include <ostream>
+#include <format>
 #include <string>
 #include <vector>
+#include <utility>
+#include <ranges>
+#include "sem.H"
+
 
 namespace AST {
 class Node {
   public:
     virtual ~Node() = default;
     virtual std::ostream& print(std::ostream& os) const = 0;
-    friend std::ostream& operator<<(std::ostream& os, const Node& node) {
-        return node.print(os);
-    }
+    friend std::ostream& operator<<(std::ostream& os, const Node& node) { return node.print(os); }
+    virtual std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) = 0;
 };
 
 class Expr : public Node {};
@@ -24,6 +28,9 @@ class Int : public Expr {
   public:
     Int(int _value) : value(_value) {}
     std::ostream& print(std::ostream& os) const override { return os << value; }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        return std::pair<SEM::TypePtr, SEM::SubstitPtr>(std::make_shared<SEM::IntType>(), nullptr);
+    }
 };
 class Bool : public Expr {
     bool value;
@@ -32,10 +39,16 @@ class Bool : public Expr {
     std::ostream& print(std::ostream& os) const override {
         return os << (value ? "true" : "false");
     }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        return std::pair<SEM::TypePtr, SEM::SubstitPtr>(std::make_shared<SEM::BoolType>(), nullptr);
+    }
 };
 class Unit : public Expr {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "()"; }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        return std::pair<SEM::TypePtr, SEM::SubstitPtr>(std::make_shared<SEM::UnitType>(), nullptr);
+    }
 };
 
 class Identifier : public Expr {
@@ -46,15 +59,37 @@ class Identifier : public Expr {
     std::ostream& print(std::ostream& os) const override {
         return os << "Id(" << name << ")";
     }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        std::shared_ptr<SEM::TypeScheme> scheme = env.get(name);
+        if (scheme == nullptr) {
+            throw std::runtime_error(std::format("Identifier {} is undefined.", name));
+        }
+        return std::pair<SEM::TypePtr, SEM::SubstitPtr>(scheme->instantiate(), nullptr);
+    }
 };
 
 class Apply : public Expr {
-    std::shared_ptr<Expr> left;
-    std::shared_ptr<Expr> right;
+    std::shared_ptr<Expr> func;
+    std::shared_ptr<Expr> arg;
   public:
-    Apply(Expr* _left, Expr* _right) : left(_left), right(_right) {}
+    Apply(Expr* _func, Expr* _arg) : func(_func), arg(_arg) {}
     std::ostream& print(std::ostream& os) const override {
-        return os << "Apply(" << *left << ", " << *right << ")";
+        return os << "Apply(" << *func << ", " << *arg << ")";
+    }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        auto [func_type, s1] = func->infer_type(env);
+        env.substitute(s1);
+
+        auto [arg_type, s2] = arg->infer_type(env);
+        env.substitute(s2);
+        func_type->substitute(s2);
+
+        SEM::TypePtr return_type = SEM::VarType::create();
+        SEM::SubstitPtr s3 = func_type->unify(
+            std::make_shared<SEM::FuncType>(arg_type, return_type)
+        );
+        return_type = return_type->substitute(s3);
+        return std::pair(return_type, s1->compose(s2)->compose(s3));
     }
 };
 
@@ -76,6 +111,22 @@ class IfTE : public Expr {
     std::ostream& print(std::ostream& os) const override {
         return os << "(if " << *cond << " then " << *then << " else " << *else_ << ")";
     }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        auto [cond_type, s1] = cond->infer_type(env);
+        SEM::SubstitPtr s2 = cond_type->unify(std::make_shared<SEM::BoolType>());
+        env.substitute(s1->compose(s2));
+
+        auto [then_type, s3] = then->infer_type(env);
+        env.substitute(s3);
+
+        auto [else_type, s4] = else_->infer_type(env);
+        env.substitute(s4);
+
+        SEM::SubstitPtr s5 = then_type->unify(else_type);
+        env.substitute(s5);
+        else_type = else_type->substitute(s5);
+        return std::pair(else_type, s1->compose(s3)->compose(s4)->compose(s5));
+    }
 };
 
 class Stmt : public Node {};
@@ -85,6 +136,10 @@ class ExprStmt : public Stmt {
     ExprStmt(Expr* _expr) : expr(_expr) {}
     std::ostream& print(std::ostream& os) const override {
         return os << *expr << ";\n";
+    }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        auto [_, s] = expr->infer_type(env);
+        return std::pair(nullptr, s);
     }
 };
 
@@ -96,63 +151,102 @@ class StmtThenExpr: public Expr {
     std::ostream& print(std::ostream& os) const override {
         return os << *stmt << *expr;
     }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        auto [_, s1] = stmt->infer_type(env);
+        env.substitute(s1);
+
+        auto [expr_type, s2] = expr->infer_type(env);
+        return std::pair(expr_type, s1->compose(s2));
+    }
 };
 
 class Param : public Node {};
 class NamedParam : public Param {
-    std::string name;
   public:
+    std::string name;
     NamedParam(char* _name) : name(_name) { free(_name); }
     std::ostream& print(std::ostream& os) const override {
         return os << "NamedParam(" << name << ")";
+    }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        return std::pair(SEM::VarType::create(), nullptr);
     }
 };
 class UnitParam : public Param {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "UnitParam"; }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        return std::pair(std::make_shared<SEM::UnitType>(), nullptr);
+    }
 };
 
 class Func : public Expr {
-    std::vector<std::shared_ptr<Param>> params;
-    std::shared_ptr<Expr> expr;
+    std::shared_ptr<Param> param;
+    std::shared_ptr<Expr> body;
   public:
-    Func(std::vector<Param*>* _params, Expr* _expr) : expr(_expr) {
-        params.reserve(_params->size());
-        for (Param* param : *_params) {
-            params.emplace_back(param);
-        }
-        delete _params;
-    }
+    Func(Param* _param, Expr* _body) : param(_param), body(_body) {}
     std::ostream& print(std::ostream& os) const override {
-        os << "func ";
-        for (std::size_t i = 0; i < params.size(); ++i) {
-            if (i) os << ", ";
-            os << *params[i];
+        return os << "func " << *param << " (\n" << *body << "\n)";
+    }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        auto [param_type, _] = param->infer_type(env);
+
+        auto named_param = std::dynamic_pointer_cast<NamedParam>(param);
+        if (named_param != nullptr) {
+            env.map.emplace(named_param->name, std::make_shared<SEM::TypeScheme>(param_type));
         }
-        return os << " (\n" << *expr << "\n)";
+
+        auto [body_type, s1] = body->infer_type(env);
+        env.substitute(s1);
+        param_type = param_type->substitute(s1);
+
+        auto func_type = std::make_shared<SEM::FuncType>(param_type, body_type);
+        return std::pair(func_type, s1);
     }
 };
+static Expr* desugar_func(std::vector<Param*> params, Expr* body) {
+    for (auto param : std::views::reverse(params)) {
+        body = new Func(param, body);
+    }
+    return body;
+}
 
 class Type : public Node {};
 class IntType : public Type {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "IntType"; }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        return std::pair(std::make_shared<SEM::IntType>(), nullptr);
+    }
 };
 class BoolType : public Type {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "BoolType"; }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        return std::pair(std::make_shared<SEM::BoolType>(), nullptr);
+    }
 };
 class UnitType : public Type {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "UnitType"; }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        return std::pair(std::make_shared<SEM::UnitType>(), nullptr);
+    }
 };
 class FuncType : public Type {
-    std::shared_ptr<Type> left;
-    std::shared_ptr<Type> right;
+    std::shared_ptr<Type> arg_type;
+    std::shared_ptr<Type> return_type;
   public:
-    FuncType(Type* _left, Type* _right) : left(_left), right(_right) {}
+    FuncType(Type* _arg_type, Type* _return_type)
+        : arg_type(_arg_type), return_type(_return_type) {}
     std::ostream& print(std::ostream& os) const override {
-        return os << '(' << *left  << " -> " << *right << ')';
+        return os << "FuncType(" << *arg_type  << " -> " << *return_type << ')';
+    }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        auto sem_func_type = std::make_shared<SEM::FuncType>(
+            arg_type->infer_type(env).first, return_type->infer_type(env).first
+        );
+        return std::pair(sem_func_type, nullptr);
     }
 };
 

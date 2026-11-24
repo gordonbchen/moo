@@ -152,6 +152,6 @@ atom:
   | TUNIT                                { $$ = new AST::Unit(); }
   | TID                                  { $$ = new AST::Identifier($1); }
   | '(' stmt_seq ')'                     { $$ = $2; }
-  | TFUNC opt_params '(' stmt_seq ')'    { $$ = new AST::Func($2, $4); }
+  | TFUNC opt_params '(' stmt_seq ')'    { $$ = AST::desugar_func($2, $4); }
   ;
 %%
