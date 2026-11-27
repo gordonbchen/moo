@@ -30,18 +30,22 @@ int main(int argc, char *argv[]) {
 
     // Retrieve the root of the Abstract Syntax Tree (AST)
     AST::Node *root = p.getRoot();
+    if (root == nullptr) { std::cout << "failed to parse\n"; delete root; return 1; }
 
-    if (root) {
-        try {
-            std::cout << *root << '\n';
-        } catch (int ec) {
-            // Return error code if an exception occurs during compilation
-            delete root;
-            return ec;
-        }
+    try {
+        std::cout << *root << '\n';
+    } catch (int ec) {
+        // Return error code if an exception occurs during compilation
+        delete root;
+        return ec;
     }
-    else {
-        std::cout << "couldn't parse" << std::endl;
+
+    // Semantic analysis.
+    SEM::Env env;
+    try { root->infer_type(env); }
+    catch (int ec) {
+        delete root;
+        return ec;
     }
 
     delete root;
