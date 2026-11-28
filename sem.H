@@ -258,6 +258,11 @@ class Scope {
             std::make_shared<SEM::IntType>(), std::make_shared<SEM::IntType>()
         );
         map.emplace("__not", std::make_shared<SEM::TypeScheme>(not_type));
+
+        auto print_int_type = std::make_shared<SEM::FuncType>(
+            std::make_shared<SEM::IntType>(), std::make_shared<SEM::UnitType>()
+        );
+        map.emplace("print_int", std::make_shared<TypeScheme>(print_int_type));
     }
 };
 
