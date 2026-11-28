@@ -19,6 +19,7 @@ class Node {
     virtual std::ostream& print(std::ostream& os) const = 0;
     friend std::ostream& operator<<(std::ostream& os, const Node& node) { return node.print(os); }
     virtual std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) = 0;
+    virtual void sem_pass2() {};
 };
 
 class Expr : public Node {};
@@ -52,8 +53,8 @@ class Unit : public Expr {
 };
 
 class Identifier : public Expr {
-    std::string name;
   public:
+    std::string name;
     Identifier(char* _name) : name(_name) { free(_name); }
     Identifier(const char* _name) : name(_name) {}
     std::ostream& print(std::ostream& os) const override {
@@ -90,6 +91,17 @@ class Apply : public Expr {
         );
         return_type = return_type->substitute(s3);
         return std::pair(return_type, s1->compose(s2)->compose(s3));
+    }
+    void sem_pass2(SEM::Env &env) {
+        auto id = std::dynamic_pointer_cast<Identifier>(func);
+        if (id == nullptr || (id->name != "__eq" && id->name != "__neq")) return;
+        auto [type, _] = arg->infer_type(env);
+        if ((std::dynamic_pointer_cast<SEM::IntType>(type) == nullptr) &&
+            (std::dynamic_pointer_cast<SEM::BoolType>(type) == nullptr)) {
+            std::ostringstream oss;
+            oss << "Op " << id->name <<  " should be called on ints or bools, got " << *type << ".";
+            throw std::runtime_error(oss.str());
+        }
     }
 };
 
@@ -314,7 +326,6 @@ class Program : public Node {
             std::make_shared<SEM::UnitType>(), std::make_shared<SEM::IntType>()
         );
         main_scheme->type->unify(main_type);
-        // TODO: check that eq ops are not used on functions.
         return std::pair(std::make_shared<SEM::UnitType>(), nullptr);
     }
 };
