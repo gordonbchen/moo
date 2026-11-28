@@ -255,7 +255,7 @@ class Scope {
         }
 
         auto not_type = std::make_shared<SEM::FuncType>(
-            std::make_shared<SEM::IntType>(), std::make_shared<SEM::IntType>()
+            std::make_shared<SEM::BoolType>(), std::make_shared<SEM::BoolType>()
         );
         map.emplace("__not", std::make_shared<SEM::TypeScheme>(not_type));
 
