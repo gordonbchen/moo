@@ -40,3 +40,5 @@ let main: () -> int = func () (
 
   0
 );
+
+main ()

@@ -14,7 +14,6 @@
     int   val;
     char *id;
 
-    std::vector<AST::Binding*>* bindings;
     AST::Binding* binding;
 
     AST::Type* type;
@@ -40,7 +39,7 @@
 %parse-param { Parser& parser }
 
 %destructor { delete $$; } <expr> <stmt> <param> <type> <binding>
-%destructor { for (auto p : *$$) {delete p; }; delete $$; } <opt_params> <bindings>
+%destructor { for (auto p : *$$) {delete p; }; delete $$; } <opt_params>
 %destructor { free($$); } <id>
 
 %token <val> INT TRUE FALSE
@@ -56,7 +55,6 @@
 %precedence  '!'
 %right TARROW
 
-%type <bindings> bindings
 %type <binding> binding
 
 %type <type> type opt_type
@@ -71,13 +69,8 @@
 %%
 
 
-Top: bindings                            { parser.saveRoot(new AST::Program($1)); }
+Top: stmt_seq                            { parser.saveRoot(new AST::Program($1)); }
    ;
-
-bindings:
-    %empty                               { $$ = new std::vector<AST::Binding*>(); }
-  | bindings binding                     { $1->push_back($2); $$ = $1; }
-  ;
 
 binding:
     TLET TID opt_type '=' expr ';'       { $$ = new AST::Binding($2, $3, $5); }

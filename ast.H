@@ -212,6 +212,10 @@ class Func : public Expr {
         env.substitute(s1);
         param_type = param_type->substitute(s1);
 
+        if (named_param != nullptr) {
+            env.map.erase(named_param->name);
+        }
+
         auto func_type = std::make_shared<SEM::FuncType>(param_type, body_type);
         return std::pair(func_type, s1);
     }
@@ -295,38 +299,17 @@ class Binding : public Stmt {
 };
 
 class Program : public Node {
-    std::vector<std::shared_ptr<Binding>> bindings;
+    std::shared_ptr<Expr> expr;
   public:
-    Program(std::vector<Binding*>* _bindings) {
-        bindings.reserve(_bindings->size());
-        for (Binding* binding : *_bindings) {
-            bindings.emplace_back(binding);
-        }
-        delete _bindings;
-    }
-    std::ostream& print(std::ostream& os) const override {
-        for (std::size_t i = 0; i < bindings.size(); ++i) {
-            os << *bindings[i] << '\n';
-        }
-        return os;
-    }
+    Program(Expr* _expr) : expr(_expr) {}
+    std::ostream& print(std::ostream& os) const override { return os << *expr; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
         env.add_builtin_functions();
-        for (auto& binding : bindings) {
-            binding->infer_type(env);
+        auto [type, _] = expr->infer_type(env);
+        if (type->free_vars().size() != 0) {
+            throw std::runtime_error("program is ambiguously typed.");
         }
-        SEM::TypeSchemePtr main_scheme = env.get("main");
-        if (main_scheme == nullptr) {
-            throw std::runtime_error("main is undefined.");
-        }
-        if (main_scheme->free_vars().size() != 0) {
-            throw std::runtime_error("main is ambiguously typed.");
-        }
-        auto main_type = std::make_shared<SEM::FuncType>(
-            std::make_shared<SEM::UnitType>(), std::make_shared<SEM::IntType>()
-        );
-        main_scheme->type->unify(main_type);
-        return std::pair(std::make_shared<SEM::UnitType>(), nullptr);
+        return std::pair(nullptr, nullptr);
     }
 };
 }; // namespace AST
