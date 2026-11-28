@@ -107,10 +107,8 @@ class VarType : public Type {
     }
     std::ostream& print(std::ostream& os) const override { return os << "VarType(" << id << ")"; }
     TypePtr substitute(SubstitPtr substit) override {
-        if (!substit->map.contains(id)) {
-            return shared_from_this();
-        }
-        return substit->map.at(id);
+        auto it = substit->map.find(id);
+        return (it == substit->map.end()) ? shared_from_this() : it->second;
     }
     SubstitPtr unify(TypePtr t) override {
         std::shared_ptr<VarType> t_var_type = std::dynamic_pointer_cast<VarType>(t);
@@ -139,9 +137,9 @@ class FuncType : public Type {
         return os << "FuncType(" << *arg_type << " -> " << *return_type << ")";
     }
     TypePtr substitute(SubstitPtr substit) override {
-        arg_type = arg_type->substitute(substit);
-        return_type = return_type->substitute(substit);
-        return shared_from_this();
+        return std::make_shared<FuncType>(
+            arg_type->substitute(substit), return_type->substitute(substit)
+        );
     }
     SubstitPtr unify(TypePtr t) override {
         if (std::dynamic_pointer_cast<VarType>(t) != nullptr) {
