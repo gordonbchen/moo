@@ -6,6 +6,8 @@
 #include <unordered_set>
 #include <cstdint>
 #include <sstream>
+#include <string>
+#include <array>
 
 
 namespace SEM {
@@ -16,6 +18,11 @@ class VarType;
 class Substit;
 using SubstitPtr = std::shared_ptr<Substit>;
 
+class TypeScheme;
+using TypeSchemePtr = std::shared_ptr<TypeScheme>;
+
+class Env;
+
 class Type {
   public:
     virtual ~Type() = default;
@@ -24,6 +31,8 @@ class Type {
     virtual TypePtr substitute(SubstitPtr substit) { return TypePtr(this); };
     virtual SubstitPtr unify(TypePtr t) = 0;
     virtual bool occurs(uint64_t id) { return false; };
+    virtual std::unordered_set<uint64_t> free_vars() { return {}; }
+    TypeSchemePtr generalize(Env& env);
 };
 class Substit {
   public:
@@ -78,8 +87,8 @@ class UnitType : public Type {
     }
 };
 class VarType : public Type {
-    uint64_t id;
   public:
+    uint64_t id;
     VarType(uint64_t _id) : id(_id) {}
     static std::shared_ptr<VarType> create() {
         static uint64_t x = 0;
@@ -107,6 +116,7 @@ class VarType : public Type {
         return substit;
     }
     bool occurs(uint64_t id) override { return this->id == id; }
+    std::unordered_set<uint64_t> free_vars() override { return {id}; }
 };
 class FuncType : public Type {
     TypePtr arg_type;
@@ -139,13 +149,19 @@ class FuncType : public Type {
         return s1->compose(s2);
     }
     bool occurs(uint64_t id) override { return arg_type->occurs(id) || return_type->occurs(id); }
+    std::unordered_set<uint64_t> free_vars() override {
+        auto fv1 = arg_type->free_vars();
+        fv1.merge(return_type->free_vars());
+        return fv1;
+    }
 };
 
 class TypeScheme {
-    TypePtr type;
     std::unordered_set<uint64_t> vars;
   public:
+    TypePtr type;
     TypeScheme(TypePtr _type) : type(_type) {};
+    TypeScheme(TypePtr _type, std::unordered_set<uint64_t> _vars) : type(_type), vars(_vars) {};
     TypePtr instantiate() {
         SubstitPtr substit = std::make_shared<Substit>();
         for (uint64_t var : vars) {
@@ -156,16 +172,25 @@ class TypeScheme {
     void substitute(SubstitPtr substit) {
         if (substit == nullptr) { return; }
         SubstitPtr filtered_substit = std::make_shared<Substit>(*substit);
-        std::erase_if(filtered_substit->map, [this](const auto& kv){ vars.contains(kv.first); });
+        std::erase_if(filtered_substit->map, [this](const auto& kv){
+            return vars.contains(kv.first);
+        });
         type->substitute(filtered_substit);
+    }
+    std::unordered_set<uint64_t> free_vars() {
+        std::unordered_set<uint64_t> fv = type->free_vars();
+        for (uint64_t v : vars) {
+            fv.erase(v);
+        }
+        return fv;
     }
 };
 
 class Env {
   public:
-    std::unordered_map<std::string, std::shared_ptr<TypeScheme>> map;
+    std::unordered_map<std::string, TypeSchemePtr> map;
     Env() {}
-    std::shared_ptr<TypeScheme> get(const std::string &name) {
+    TypeSchemePtr get(const std::string &name) {
         auto it = map.find(name);
         return (it == map.end()) ? nullptr : it->second;
     }
@@ -175,6 +200,64 @@ class Env {
             scheme->substitute(substit);
         }
     }
+    std::unordered_set<uint64_t> free_vars() {
+        std::unordered_set<uint64_t> fv;
+        for (auto& [_, scheme] : map) {
+            fv.merge(scheme->free_vars());
+        }
+        return fv;
+    }
+    void add_builtin_functions() {
+        constexpr std::array<std::string_view, 4> arith_ops = {
+            "__add", "__sub", "__mul", "__div"
+        };
+        for (std::string_view op : arith_ops) {
+            auto type = std::make_shared<SEM::FuncType>(
+                std::make_shared<SEM::IntType>(),
+                std::make_shared<SEM::FuncType>(
+                    std::make_shared<SEM::IntType>(), std::make_shared<SEM::IntType>()
+                )
+            );
+            map.emplace(op, std::make_shared<SEM::TypeScheme>(type));
+        }
+
+        constexpr std::array<std::string_view, 2> eq_ops = {"__eq", "__neq"};
+        for (std::string_view op : eq_ops) {
+            auto var = SEM::VarType::create();
+            auto type = std::make_shared<SEM::FuncType>(
+                var, std::make_shared<SEM::FuncType>(var, std::make_shared<SEM::BoolType>())
+            );
+            auto vars = std::unordered_set<uint64_t>{var->id};
+            map.emplace(op, std::make_shared<SEM::TypeScheme>(type, vars));
+        }
+
+        constexpr std::array<std::string_view, 4> arith_cmp_ops = {
+            "__lt", "__gt", "__lte", "__gte"
+        };
+        for (std::string_view op : arith_cmp_ops) {
+            auto type = std::make_shared<SEM::FuncType>(
+                std::make_shared<SEM::IntType>(),
+                std::make_shared<SEM::FuncType>(
+                    std::make_shared<SEM::IntType>(),
+                    std::make_shared<SEM::BoolType>()
+                )
+            );
+            map.emplace(op, std::make_shared<SEM::TypeScheme>(type));
+        }
+
+        auto not_type = std::make_shared<SEM::FuncType>(
+            std::make_shared<SEM::IntType>(), std::make_shared<SEM::IntType>()
+        );
+        map.emplace("__not", std::make_shared<SEM::TypeScheme>(not_type));
+    }
 };
+
+inline TypeSchemePtr Type::generalize(Env& env) {
+    std::unordered_set<uint64_t> fv = free_vars();
+    for (uint64_t var : env.free_vars()) {
+        fv.erase(var);
+    }
+    return std::make_shared<TypeScheme>(TypePtr(this), std::move(fv));
+}
 }; // namespace SEM
 #endif

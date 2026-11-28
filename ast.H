@@ -60,7 +60,7 @@ class Identifier : public Expr {
         return os << "Id(" << name << ")";
     }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        std::shared_ptr<SEM::TypeScheme> scheme = env.get(name);
+        SEM::TypeSchemePtr scheme = env.get(name);
         if (scheme == nullptr) {
             throw std::runtime_error(std::format("Identifier {} is undefined.", name));
         }
@@ -204,10 +204,11 @@ class Func : public Expr {
         return std::pair(func_type, s1);
     }
 };
-static Expr* desugar_func(std::vector<Param*> params, Expr* body) {
-    for (auto param : std::views::reverse(params)) {
+static Expr* desugar_func(std::vector<Param*>* params, Expr* body) {
+    for (auto param : std::views::reverse(*params)) {
         body = new Func(param, body);
     }
+    delete params;
     return body;
 }
 
@@ -262,6 +263,23 @@ class Binding : public Stmt {
         if (opt_type) { os << ": " << *opt_type; }
         return os << " = " << *expr << ";\n";
     }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        SEM::TypePtr annot_type = (opt_type == nullptr) ?
+            SEM::VarType::create() : opt_type->infer_type(env).first;
+        env.map.emplace(name, std::make_shared<SEM::TypeScheme>(annot_type));
+
+        auto [expr_type, s1] = expr->infer_type(env);
+        SEM::SubstitPtr s2 = annot_type->substitute(s1)->unify(expr_type);
+        expr_type = expr_type->substitute(s2);
+
+        env.map.erase(name);
+        s1->compose(s2);
+        env.substitute(s1);
+
+        SEM::TypeSchemePtr scheme = expr_type->generalize(env);
+        env.map.emplace(name, scheme);
+        return std::pair(std::make_shared<SEM::UnitType>(), s1);
+    }
 };
 
 class Program : public Node {
@@ -279,6 +297,25 @@ class Program : public Node {
             os << *bindings[i] << '\n';
         }
         return os;
+    }
+    std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        env.add_builtin_functions();
+        for (auto& binding : bindings) {
+            binding->infer_type(env);
+        }
+        SEM::TypeSchemePtr main_scheme = env.get("main");
+        if (main_scheme == nullptr) {
+            throw std::runtime_error("main is undefined.");
+        }
+        if (main_scheme->free_vars().size() != 0) {
+            throw std::runtime_error("main is ambiguously typed.");
+        }
+        auto main_type = std::make_shared<SEM::FuncType>(
+            std::make_shared<SEM::UnitType>(), std::make_shared<SEM::IntType>()
+        );
+        main_scheme->type->unify(main_type);
+        // TODO: check that eq ops are not used on functions.
+        return std::pair(std::make_shared<SEM::UnitType>(), nullptr);
     }
 };
 }; // namespace AST
