@@ -9,6 +9,7 @@
 #include <vector>
 #include <utility>
 #include <ranges>
+#include <iostream>
 #include "sem.H"
 
 
@@ -30,7 +31,7 @@ class Int : public Expr {
     Int(int _value) : value(_value) {}
     std::ostream& print(std::ostream& os) const override { return os << value; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        return std::pair<SEM::TypePtr, SEM::SubstitPtr>(std::make_shared<SEM::IntType>(), nullptr);
+        return std::pair(std::make_shared<SEM::IntType>(), std::make_shared<SEM::Substit>());
     }
 };
 class Bool : public Expr {
@@ -41,14 +42,14 @@ class Bool : public Expr {
         return os << (value ? "true" : "false");
     }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        return std::pair<SEM::TypePtr, SEM::SubstitPtr>(std::make_shared<SEM::BoolType>(), nullptr);
+        return std::pair(std::make_shared<SEM::BoolType>(), std::make_shared<SEM::Substit>());
     }
 };
 class Unit : public Expr {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "()"; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        return std::pair<SEM::TypePtr, SEM::SubstitPtr>(std::make_shared<SEM::UnitType>(), nullptr);
+        return std::pair(std::make_shared<SEM::UnitType>(), std::make_shared<SEM::Substit>());
     }
 };
 
@@ -65,7 +66,7 @@ class Identifier : public Expr {
         if (scheme == nullptr) {
             throw std::runtime_error(std::format("Identifier {} is undefined.", name));
         }
-        return std::pair<SEM::TypePtr, SEM::SubstitPtr>(scheme->instantiate(), nullptr);
+        return std::pair(scheme->instantiate(), std::make_shared<SEM::Substit>());
     }
 };
 
@@ -182,14 +183,14 @@ class NamedParam : public Param {
         return os << "NamedParam(" << name << ")";
     }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        return std::pair(SEM::VarType::create(), nullptr);
+        return std::pair(SEM::VarType::create(), std::make_shared<SEM::Substit>());
     }
 };
 class UnitParam : public Param {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "UnitParam"; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        return std::pair(std::make_shared<SEM::UnitType>(), nullptr);
+        return std::pair(std::make_shared<SEM::UnitType>(), std::make_shared<SEM::Substit>());
     }
 };
 
@@ -231,21 +232,21 @@ class IntType : public Type {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "IntType"; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        return std::pair(std::make_shared<SEM::IntType>(), nullptr);
+        return std::pair(std::make_shared<SEM::IntType>(), std::make_shared<SEM::Substit>());
     }
 };
 class BoolType : public Type {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "BoolType"; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        return std::pair(std::make_shared<SEM::BoolType>(), nullptr);
+        return std::pair(std::make_shared<SEM::BoolType>(), std::make_shared<SEM::Substit>());
     }
 };
 class UnitType : public Type {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "UnitType"; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        return std::pair(std::make_shared<SEM::UnitType>(), nullptr);
+        return std::pair(std::make_shared<SEM::UnitType>(), std::make_shared<SEM::Substit>());
     }
 };
 class FuncType : public Type {
@@ -261,7 +262,7 @@ class FuncType : public Type {
         auto sem_func_type = std::make_shared<SEM::FuncType>(
             arg_type->infer_type(env).first, return_type->infer_type(env).first
         );
-        return std::pair(sem_func_type, nullptr);
+        return std::pair(sem_func_type, std::make_shared<SEM::Substit>());
     }
 };
 
@@ -310,7 +311,7 @@ class Program : public Node {
         env.pop_scope();
 
         type->unify(std::make_shared<SEM::IntType>());
-        return std::pair(std::make_shared<SEM::IntType>(), nullptr);
+        return std::pair(std::make_shared<SEM::IntType>(), std::make_shared<SEM::Substit>());
     }
 };
 }; // namespace AST

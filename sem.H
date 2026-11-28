@@ -10,6 +10,7 @@
 #include <array>
 #include <vector>
 #include <ranges>
+#include <iostream>
 
 
 namespace SEM {
@@ -27,18 +28,18 @@ class Env;
 class Scope;
 using ScopePtr = std::shared_ptr<Scope>;
 
-class Type {
+class Type : public std::enable_shared_from_this<Type> {
   public:
     virtual ~Type() = default;
     virtual std::ostream& print(std::ostream& os) const = 0;
     friend std::ostream& operator<<(std::ostream& os, const Type& type) { return type.print(os); }
-    virtual TypePtr substitute(SubstitPtr substit) { return TypePtr(this); };
+    virtual TypePtr substitute(SubstitPtr substit) { return shared_from_this(); };
     virtual SubstitPtr unify(TypePtr t) = 0;
     virtual bool occurs(uint64_t id) { return false; };
     virtual std::unordered_set<uint64_t> free_vars() { return {}; }
     TypeSchemePtr generalize(Env& env);
 };
-class Substit {
+class Substit : public std::enable_shared_from_this<Substit> {
   public:
     std::unordered_map<uint64_t, TypePtr> map;
     Substit() {}
@@ -49,7 +50,7 @@ class Substit {
         for (auto& [name, t] : s->map) {
             map.try_emplace(name, t);
         }
-        return SubstitPtr(this);
+        return shared_from_this();
     }
 };
 
@@ -57,37 +58,43 @@ class IntType : public Type {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "IntType"; }
     SubstitPtr unify(TypePtr t) override {
-        if (std::dynamic_pointer_cast<VarType>(t) != nullptr) { return t->unify(TypePtr(this)); }
+        if (std::dynamic_pointer_cast<VarType>(t) != nullptr) {
+            return t->unify(shared_from_this());
+        }
         if (std::dynamic_pointer_cast<IntType>(t) == nullptr) {
             std::ostringstream oss;
             oss << "Cannot unify " << *this << " and " << *t << ".\n";
             throw std::runtime_error(oss.str());
         }
-        return nullptr;
+        return std::make_shared<Substit>();
     }
 };
 class BoolType : public Type {
     std::ostream& print(std::ostream& os) const override { return os << "BoolType"; }
     SubstitPtr unify(TypePtr t) override {
-        if (std::dynamic_pointer_cast<VarType>(t) != nullptr) { return t->unify(TypePtr(this)); }
+        if (std::dynamic_pointer_cast<VarType>(t) != nullptr) {
+            return t->unify(shared_from_this());
+        }
         if (std::dynamic_pointer_cast<BoolType>(t) == nullptr) {
             std::ostringstream oss;
             oss << "Cannot unify " << *this << " and " << *t << ".\n";
             throw std::runtime_error(oss.str());
         }
-        return nullptr;
+        return std::make_shared<Substit>();
     }
 };
 class UnitType : public Type {
     std::ostream& print(std::ostream& os) const override { return os << "BoolType"; }
     SubstitPtr unify(TypePtr t) override {
-        if (std::dynamic_pointer_cast<VarType>(t) != nullptr) { return t->unify(TypePtr(this)); }
+        if (std::dynamic_pointer_cast<VarType>(t) != nullptr) {
+            return t->unify(shared_from_this());
+        }
         if (std::dynamic_pointer_cast<UnitType>(t) == nullptr) {
             std::ostringstream oss;
             oss << "Cannot unify " << *this << " and " << *t << ".\n";
             throw std::runtime_error(oss.str());
         }
-        return nullptr;
+        return std::make_shared<Substit>();
     }
 };
 class VarType : public Type {
@@ -100,17 +107,17 @@ class VarType : public Type {
     }
     std::ostream& print(std::ostream& os) const override { return os << "VarType(" << id << ")"; }
     TypePtr substitute(SubstitPtr substit) override {
-        if (substit == nullptr || !substit->map.contains(id)) {
-            return TypePtr(this);
+        if (!substit->map.contains(id)) {
+            return shared_from_this();
         }
         return substit->map.at(id);
     }
     SubstitPtr unify(TypePtr t) override {
         std::shared_ptr<VarType> t_var_type = std::dynamic_pointer_cast<VarType>(t);
         if ((t_var_type != nullptr) && (id == t_var_type->id)) {
-            return nullptr;
+            return std::make_shared<Substit>();
         }
-        if (t_var_type->occurs(id)) {
+        if (t->occurs(id)) {
             std::ostringstream oss;
             oss << "Failed occurs check, cannot unify " << *this << " and " << *t << ".\n";
             throw std::runtime_error(oss.str());
@@ -132,14 +139,14 @@ class FuncType : public Type {
         return os << "FuncType(" << *arg_type << " -> " << *return_type << ")";
     }
     TypePtr substitute(SubstitPtr substit) override {
-        if (substit != nullptr) {
-            arg_type = arg_type->substitute(substit);
-            return_type = return_type->substitute(substit);
-        }
-        return TypePtr(this);
+        arg_type = arg_type->substitute(substit);
+        return_type = return_type->substitute(substit);
+        return shared_from_this();
     }
     SubstitPtr unify(TypePtr t) override {
-        if (std::dynamic_pointer_cast<VarType>(t) != nullptr) { return t->unify(TypePtr(this)); }
+        if (std::dynamic_pointer_cast<VarType>(t) != nullptr) {
+            return t->unify(shared_from_this());
+        }
         std::shared_ptr<FuncType> t_func_type = std::dynamic_pointer_cast<FuncType>(t);
         if (t_func_type == nullptr) {
             std::ostringstream oss;
@@ -174,7 +181,6 @@ class TypeScheme {
         return type->substitute(substit);
     }
     void substitute(SubstitPtr substit) {
-        if (substit == nullptr) { return; }
         SubstitPtr filtered_substit = std::make_shared<Substit>(*substit);
         std::erase_if(filtered_substit->map, [this](const auto& kv){
             return vars.contains(kv.first);
@@ -199,7 +205,6 @@ class Scope {
         return (it == map.end()) ? nullptr : it->second;
     }
     void substitute(SubstitPtr substit) {
-        if (substit == nullptr) { return; }
         for (auto& [_, scheme] : map) {
             scheme->substitute(substit);
         }
@@ -273,7 +278,6 @@ class Env {
         scopes.back()->map.emplace(name, type_scheme);
     }
     void substitute(SubstitPtr substit) {
-        if (substit == nullptr) { return; }
         for (ScopePtr scope : scopes) {
             scope->substitute(substit);
         }
@@ -300,7 +304,7 @@ inline TypeSchemePtr Type::generalize(Env& env) {
     for (uint64_t var : env.free_vars()) {
         fv.erase(var);
     }
-    return std::make_shared<TypeScheme>(TypePtr(this), std::move(fv));
+    return std::make_shared<TypeScheme>(shared_from_this(), std::move(fv));
 }
 }; // namespace SEM
 #endif
