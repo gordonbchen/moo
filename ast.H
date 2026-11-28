@@ -84,7 +84,7 @@ class Apply : public Expr {
 
         auto [arg_type, s2] = arg->infer_type(env);
         env.substitute(s2);
-        func_type->substitute(s2);
+        func_type = func_type->substitute(s2);
 
         SEM::TypePtr return_type = SEM::VarType::create();
         SEM::SubstitPtr s3 = func_type->unify(
@@ -153,7 +153,7 @@ class ExprStmt : public Stmt {
     }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
         auto [_, s] = expr->infer_type(env);
-        return std::pair(nullptr, s);
+        return std::pair(std::make_shared<SEM::UnitType>(), s);
     }
 };
 
