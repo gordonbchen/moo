@@ -95,6 +95,7 @@ class Apply : public Expr {
     void sem_pass2(SEM::Env &env) {
         auto id = std::dynamic_pointer_cast<Identifier>(func);
         if (id == nullptr || (id->name != "__eq" && id->name != "__neq")) return;
+        // TODO: how to get infer_type to work? relevant scope will already be popped.
         auto [type, _] = arg->infer_type(env);
         if ((std::dynamic_pointer_cast<SEM::IntType>(type) == nullptr) &&
             (std::dynamic_pointer_cast<SEM::BoolType>(type) == nullptr)) {
@@ -202,19 +203,16 @@ class Func : public Expr {
     }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
         auto [param_type, _] = param->infer_type(env);
-
         auto named_param = std::dynamic_pointer_cast<NamedParam>(param);
         if (named_param != nullptr) {
-            env.map.emplace(named_param->name, std::make_shared<SEM::TypeScheme>(param_type));
+            env.new_scope();
+            env.add(named_param->name, std::make_shared<SEM::TypeScheme>(param_type));
         }
 
         auto [body_type, s1] = body->infer_type(env);
+        if (named_param != nullptr) { env.pop_scope(); }
         env.substitute(s1);
         param_type = param_type->substitute(s1);
-
-        if (named_param != nullptr) {
-            env.map.erase(named_param->name);
-        }
 
         auto func_type = std::make_shared<SEM::FuncType>(param_type, body_type);
         return std::pair(func_type, s1);
@@ -282,18 +280,20 @@ class Binding : public Stmt {
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
         SEM::TypePtr annot_type = (opt_type == nullptr) ?
             SEM::VarType::create() : opt_type->infer_type(env).first;
-        env.map.emplace(name, std::make_shared<SEM::TypeScheme>(annot_type));
 
+        env.new_scope();
+        env.add(name, std::make_shared<SEM::TypeScheme>(annot_type));
         auto [expr_type, s1] = expr->infer_type(env);
+        env.pop_scope();
+
         SEM::SubstitPtr s2 = annot_type->substitute(s1)->unify(expr_type);
         expr_type = expr_type->substitute(s2);
 
-        env.map.erase(name);
         s1->compose(s2);
         env.substitute(s1);
 
         SEM::TypeSchemePtr scheme = expr_type->generalize(env);
-        env.map.emplace(name, scheme);
+        env.add(name, scheme);
         return std::pair(std::make_shared<SEM::UnitType>(), s1);
     }
 };
@@ -304,12 +304,13 @@ class Program : public Node {
     Program(Expr* _expr) : expr(_expr) {}
     std::ostream& print(std::ostream& os) const override { return os << *expr; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
+        env.new_scope();
         env.add_builtin_functions();
         auto [type, _] = expr->infer_type(env);
-        if (type->free_vars().size() != 0) {
-            throw std::runtime_error("program is ambiguously typed.");
-        }
-        return std::pair(nullptr, nullptr);
+        env.pop_scope();
+
+        type->unify(std::make_shared<SEM::IntType>());
+        return std::pair(std::make_shared<SEM::IntType>(), nullptr);
     }
 };
 }; // namespace AST

@@ -8,6 +8,8 @@
 #include <sstream>
 #include <string>
 #include <array>
+#include <vector>
+#include <ranges>
 
 
 namespace SEM {
@@ -22,6 +24,8 @@ class TypeScheme;
 using TypeSchemePtr = std::shared_ptr<TypeScheme>;
 
 class Env;
+class Scope;
+using ScopePtr = std::shared_ptr<Scope>;
 
 class Type {
   public:
@@ -186,11 +190,11 @@ class TypeScheme {
     }
 };
 
-class Env {
+class Scope {
   public:
     std::unordered_map<std::string, TypeSchemePtr> map;
-    Env() {}
-    TypeSchemePtr get(const std::string &name) {
+    Scope() {}
+    TypeSchemePtr get(const std::string &name) const {
         auto it = map.find(name);
         return (it == map.end()) ? nullptr : it->second;
     }
@@ -200,7 +204,7 @@ class Env {
             scheme->substitute(substit);
         }
     }
-    std::unordered_set<uint64_t> free_vars() {
+    std::unordered_set<uint64_t> free_vars() const {
         std::unordered_set<uint64_t> fv;
         for (auto& [_, scheme] : map) {
             fv.merge(scheme->free_vars());
@@ -249,6 +253,45 @@ class Env {
             std::make_shared<SEM::IntType>(), std::make_shared<SEM::IntType>()
         );
         map.emplace("__not", std::make_shared<SEM::TypeScheme>(not_type));
+    }
+};
+
+class Env {
+    std::vector<ScopePtr> scopes;
+  public:
+    Env() {}
+    void pop_scope() { scopes.pop_back(); }
+    void new_scope() { scopes.emplace_back(std::make_shared<Scope>()); }
+    TypeSchemePtr get(const std::string& name) {
+        for (const ScopePtr scope : std::views::reverse(scopes)) {
+            TypeSchemePtr p = scope->get(name);
+            if (p != nullptr) { return p; }
+        }
+        return nullptr;
+    }
+    void add(const std::string& name, TypeSchemePtr type_scheme) {
+        scopes.back()->map.emplace(name, type_scheme);
+    }
+    void substitute(SubstitPtr substit) {
+        if (substit == nullptr) { return; }
+        for (ScopePtr scope : scopes) {
+            scope->substitute(substit);
+        }
+    }
+    std::unordered_set<uint64_t> free_vars() {
+        std::unordered_set<uint64_t> fv;
+        for (const ScopePtr scope : scopes) {
+            fv.merge(scope->free_vars());
+        }
+        return fv;
+    }
+    void add_builtin_functions() {
+        if (scopes.size() != 1) {
+            std::ostringstream oss;
+            oss << "Only add builtins to global scope. Found " << scopes.size() << " scopes.";
+            throw std::runtime_error(oss.str());
+        }
+        scopes[0]->add_builtin_functions();
     }
 };
 
