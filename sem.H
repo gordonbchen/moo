@@ -228,18 +228,18 @@ class Scope {
             map.emplace(op, std::make_shared<SEM::TypeScheme>(type));
         }
 
-        constexpr std::array<std::string_view, 2> eq_ops = {"__eq", "__neq"};
-        for (std::string_view op : eq_ops) {
-            auto var = SEM::VarType::create();
-            auto type = std::make_shared<SEM::FuncType>(
-                var, std::make_shared<SEM::FuncType>(var, std::make_shared<SEM::BoolType>())
-            );
-            auto vars = std::unordered_set<uint64_t>{var->id};
-            map.emplace(op, std::make_shared<SEM::TypeScheme>(type, vars));
-        }
-
-        constexpr std::array<std::string_view, 4> arith_cmp_ops = {
-            "__lt", "__gt", "__lte", "__gte"
+        // TODO: eq and neq on bools too.
+        // constexpr std::array<std::string_view, 2> eq_ops = {"__eq", "__neq"};
+        // for (std::string_view op : eq_ops) {
+        //     auto var = SEM::VarType::create();
+        //     auto type = std::make_shared<SEM::FuncType>(
+        //         var, std::make_shared<SEM::FuncType>(var, std::make_shared<SEM::BoolType>())
+        //     );
+        //     auto vars = std::unordered_set<uint64_t>{var->id};
+        //     map.emplace(op, std::make_shared<SEM::TypeScheme>(type, vars));
+        // }
+        constexpr std::array<std::string_view, 6> arith_cmp_ops = {
+            "__eq", "__neq", "__lt", "__gt", "__lte", "__gte"
         };
         for (std::string_view op : arith_cmp_ops) {
             auto type = std::make_shared<SEM::FuncType>(
