@@ -42,7 +42,11 @@ int main(int argc, char *argv[]) {
 
     // Semantic analysis.
     SEM::Env env;
-    try { root->infer_type(env); }
+    try {
+        root->infer_type(env);
+        IR::Code code;
+        root->codegen(code);
+    }
     catch (int ec) {
         delete root;
         return ec;

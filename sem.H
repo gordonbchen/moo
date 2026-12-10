@@ -2,15 +2,20 @@
 #define __SEM_H
 
 #include <memory>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 #include <cstdint>
+#include <format>
 #include <sstream>
 #include <string>
 #include <array>
 #include <vector>
 #include <ranges>
 #include <iostream>
+#include "llvm/IR/Type.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/LLVMContext.h"
 
 
 namespace SEM {
@@ -38,14 +43,15 @@ class Type : public std::enable_shared_from_this<Type> {
     virtual bool occurs(uint64_t id) { return false; };
     virtual std::unordered_set<uint64_t> free_vars() { return {}; }
     TypeSchemePtr generalize(Env& env);
+    virtual llvm::Type* llvm_type(llvm::LLVMContext& conext) = 0;
 };
 class Substit : public std::enable_shared_from_this<Substit> {
   public:
     std::unordered_map<uint64_t, TypePtr> map;
     Substit() {}
     SubstitPtr compose(SubstitPtr s) {
-        for (auto& [name, t] : map) {
-            map.emplace(name, t->substitute(s));
+        for (auto& [_, t] : map) {
+            t = t->substitute(s);
         }
         for (auto& [name, t] : s->map) {
             map.try_emplace(name, t);
@@ -68,6 +74,9 @@ class IntType : public Type {
         }
         return std::make_shared<Substit>();
     }
+    llvm::Type* llvm_type(llvm::LLVMContext& context) override {
+        return llvm::Type::getInt32Ty(context);
+    }
 };
 class BoolType : public Type {
     std::ostream& print(std::ostream& os) const override { return os << "BoolType"; }
@@ -82,6 +91,9 @@ class BoolType : public Type {
         }
         return std::make_shared<Substit>();
     }
+    llvm::Type* llvm_type(llvm::LLVMContext& context) override {
+        return llvm::Type::getInt1Ty(context);
+    }
 };
 class UnitType : public Type {
     std::ostream& print(std::ostream& os) const override { return os << "BoolType"; }
@@ -95,6 +107,9 @@ class UnitType : public Type {
             throw std::runtime_error(oss.str());
         }
         return std::make_shared<Substit>();
+    }
+    llvm::Type* llvm_type(llvm::LLVMContext& context) override {
+        return llvm::Type::getInt1Ty(context);
     }
 };
 class VarType : public Type {
@@ -126,11 +141,14 @@ class VarType : public Type {
     }
     bool occurs(uint64_t id) override { return this->id == id; }
     std::unordered_set<uint64_t> free_vars() override { return {id}; }
+    llvm::Type* llvm_type(llvm::LLVMContext& context) override {
+        throw std::runtime_error("Unresolved variable type has no llvm type.");
+    }
 };
 class FuncType : public Type {
+  public:
     TypePtr arg_type;
     TypePtr return_type;
-  public:
     FuncType(TypePtr _arg_type, TypePtr _return_type)
         : arg_type(_arg_type), return_type(_return_type) {}
     std::ostream& print(std::ostream& os) const override {
@@ -162,6 +180,9 @@ class FuncType : public Type {
         auto fv1 = arg_type->free_vars();
         fv1.merge(return_type->free_vars());
         return fv1;
+    }
+    llvm::Type* llvm_type(llvm::LLVMContext& context) override {
+        return llvm::PointerType::get(context, 0);
     }
 };
 
@@ -270,7 +291,8 @@ class Env {
     Env() {}
     void pop_scope() { scopes.pop_back(); }
     void new_scope() { scopes.emplace_back(std::make_shared<Scope>()); }
-    TypeSchemePtr get(const std::string& name) {
+    TypeSchemePtr get(const std::string& name, bool rec = true) {
+        if (!rec) { return scopes.back()->get(name); }
         for (const ScopePtr scope : std::views::reverse(scopes)) {
             TypeSchemePtr p = scope->get(name);
             if (p != nullptr) { return p; }
@@ -278,7 +300,10 @@ class Env {
         return nullptr;
     }
     void add(const std::string& name, TypeSchemePtr type_scheme) {
-        scopes.back()->map.emplace(name, type_scheme);
+        bool inserted = scopes.back()->map.emplace(name, type_scheme).second;
+        if (!inserted) {
+            throw std::runtime_error(std::format("'{}' is already defined in this scope", name));
+        }
     }
     void substitute(SubstitPtr substit) {
         for (ScopePtr scope : scopes) {
