@@ -1,0 +1,62 @@
+#ifndef __CODEGEN_H
+#define __CODEGEN_H
+
+#include <memory>
+#include <unordered_map>
+#include <string>
+#include <format>
+#include <variant>
+#include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/Module.h"
+
+
+namespace AST {
+class Func;
+using FuncPtr = std::shared_ptr<Func>;
+};
+
+namespace IR {
+class Scope;
+using ScopePtr = std::shared_ptr<Scope>;
+
+using Symbol = std::variant<llvm::Value*, AST::FuncPtr>;
+struct ResolvedSymbol {
+    Symbol symbol;
+    ScopePtr declaring_scope;
+};
+
+class Scope : public std::enable_shared_from_this<Scope> {
+    inline static int next_id = 0;
+    int id;
+    std::unordered_map<std::string, Symbol> symbols;
+  public:
+    ScopePtr prev;
+    Scope(ScopePtr _prev) : id(next_id++), prev(_prev) {}
+    ResolvedSymbol get(const std::string& name) {
+        auto it = symbols.find(name);
+        if (it != symbols.end()) { return {it->second, shared_from_this()}; }
+
+        if (prev != nullptr) { return prev->get(name); }
+        throw std::runtime_error(std::format("'{}' is undefined.", name));
+    }
+    void add(const std::string& name, Symbol value) {
+        bool inserted = symbols.emplace(name, value).second;
+        if (!inserted) {
+            throw std::runtime_error(std::format("'{}' is already defined in this scope", name));
+        }
+    }
+};
+
+class Code{
+  public:
+    llvm::LLVMContext context;
+    llvm::Module module;
+    llvm::IRBuilder<> builder;
+    ScopePtr scope;
+    Code() : context(), module("moo", context), builder(context),
+        scope(std::make_shared<Scope>(nullptr)) {}
+    void new_scope() { scope = std::make_shared<Scope>(scope); }
+    void pop_scope() { scope = scope->prev; }
+};
+};
+#endif

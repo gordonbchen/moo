@@ -1,0 +1,63 @@
+%{
+   #include "ast.H"
+   #include "grammar.h"
+   #include <iostream>
+   #include <iomanip>
+
+    int yycolumn = 1;
+#define YY_DECL int yylex(YYSTYPE *yylval_param, YYLTYPE *yylloc_param)
+#define YY_USER_ACTION            \
+    yylloc_param->first_line = yylineno;   \
+    yylloc_param->first_column = yycolumn; \
+    yylloc_param->last_line = yylineno; \
+    yylloc_param->last_column = yycolumn + yyleng - 1; \
+    yycolumn += yyleng;
+%}
+
+%option yylineno
+%option noyywrap
+
+DIGIT    [0-9]
+ID       [a-zA-Z_][a-zA-Z0-9_]*
+INT      {DIGIT}+
+%%
+
+{INT}  {
+   yylval->val = atoi(yytext);
+   return INT;
+}
+
+==                    { return TEQ;}
+!=                    { return NEQ;}
+\<=                   { return LEQ;}
+\>=                   { return GEQ;}
+
+&&                    { return TAND;}
+\|\|                  { return TOR;}
+
+\-\>                  { return TARROW;}
+\(\)                  { return TUNIT;}
+
+(\(|\)|\+|\-|\*|\/|:|;|=|!|\<|\>) { return yytext[0];}
+
+if                    { return TIF;}
+then                  { return TTHEN;}
+else                  { return TELSE;}
+
+true                  { return TRUE;}
+false                 { return FALSE;}
+
+int                   { return TINT;}
+bool                  { return TBOOL;}
+
+func                  { return TFUNC;}
+let                   { return TLET;}
+
+{ID} {
+   yylval->id = strdup(yytext); // must copy string.
+   return TID;
+}
+
+[ \t]+    {}
+\n        { yycolumn = 1;}
+\/\/.*\n  { yycolumn = 1;}
