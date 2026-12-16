@@ -1,0 +1,12 @@
+BasedOnStyle: LLVM
+ColumnLimit: 100
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterCaseLabel: false
+  AfterControlStatement: false
+  BeforeElse: true
+  AfterFunction: false
+  AfterClass: false
+  AfterStruct: false
+AllowShortLoopsOnASingleLine: true
+IndentWidth: 4
