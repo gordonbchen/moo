@@ -244,7 +244,7 @@ class Scope {
     }
     void add_builtin_functions() {
         constexpr std::array<std::string_view, 4> arith_ops = {
-            "__add", "__sub", "__mul", "__div"
+            "moo.add", "moo.sub", "moo.mul", "moo.div"
         };
         for (std::string_view op : arith_ops) {
             auto type = std::make_shared<SEM::FuncType>(
@@ -257,7 +257,7 @@ class Scope {
         }
 
         // TODO: eq and neq on bools too.
-        // constexpr std::array<std::string_view, 2> eq_ops = {"__eq", "__neq"};
+        // constexpr std::array<std::string_view, 2> eq_ops = {"moo.eq", "moo.neq"};
         // for (std::string_view op : eq_ops) {
         //     auto var = SEM::VarType::create();
         //     auto type = std::make_shared<SEM::FuncType>(
@@ -267,7 +267,7 @@ class Scope {
         //     map.emplace(op, std::make_shared<SEM::TypeScheme>(type, vars));
         // }
         constexpr std::array<std::string_view, 6> arith_cmp_ops = {
-            "__eq", "__neq", "__lt", "__gt", "__lte", "__gte"
+            "moo.eq", "moo.neq", "moo.lt", "moo.gt", "moo.lte", "moo.gte"
         };
         for (std::string_view op : arith_cmp_ops) {
             auto type = std::make_shared<SEM::FuncType>(
@@ -283,7 +283,7 @@ class Scope {
         auto not_type = std::make_shared<SEM::FuncType>(
             std::make_shared<SEM::BoolType>(), std::make_shared<SEM::BoolType>()
         );
-        map.emplace("__not", std::make_shared<SEM::TypeScheme>(not_type));
+        map.emplace("moo.not", std::make_shared<SEM::TypeScheme>(not_type));
 
         auto print_int_type = std::make_shared<SEM::FuncType>(
             std::make_shared<SEM::IntType>(), std::make_shared<SEM::UnitType>()

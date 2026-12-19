@@ -114,22 +114,22 @@ expr:
 binary:
     binary TOR binary                    { $$ = new AST::IfTE($1, new AST::Bool(true), $3); }
   | binary TAND binary                   { $$ = new AST::IfTE($1, $3, new AST::Bool(false)); }
-  | binary TEQ binary                    { $$ = AST::get_binary_call("__eq", $1, $3); }
-  | binary NEQ binary                    { $$ = AST::get_binary_call("__neq", $1, $3); }
-  | binary '<' binary                    { $$ = AST::get_binary_call("__lt", $1, $3); }
-  | binary '>' binary                    { $$ = AST::get_binary_call("__gt", $1, $3); }
-  | binary LEQ binary                    { $$ = AST::get_binary_call("__lte", $1, $3); }
-  | binary GEQ binary                    { $$ = AST::get_binary_call("__gte", $1, $3); }
-  | binary '+' binary                    { $$ = AST::get_binary_call("__add", $1, $3); }
-  | binary '-' binary                    { $$ = AST::get_binary_call("__sub", $1, $3); }
-  | binary '*' binary                    { $$ = AST::get_binary_call("__mul", $1, $3); }
-  | binary '/' binary                    { $$ = AST::get_binary_call("__div", $1, $3); }
+  | binary TEQ binary                    { $$ = AST::get_binary_call("moo.eq", $1, $3); }
+  | binary NEQ binary                    { $$ = AST::get_binary_call("moo.neq", $1, $3); }
+  | binary '<' binary                    { $$ = AST::get_binary_call("moo.lt", $1, $3); }
+  | binary '>' binary                    { $$ = AST::get_binary_call("moo.gt", $1, $3); }
+  | binary LEQ binary                    { $$ = AST::get_binary_call("moo.lte", $1, $3); }
+  | binary GEQ binary                    { $$ = AST::get_binary_call("moo.gte", $1, $3); }
+  | binary '+' binary                    { $$ = AST::get_binary_call("moo.add", $1, $3); }
+  | binary '-' binary                    { $$ = AST::get_binary_call("moo.sub", $1, $3); }
+  | binary '*' binary                    { $$ = AST::get_binary_call("moo.mul", $1, $3); }
+  | binary '/' binary                    { $$ = AST::get_binary_call("moo.div", $1, $3); }
   | unary                                { $$ = $1; }
   ;
 
 unary:
-    '!' unary                            { $$ = AST::get_unary_call("__not", $2); }
-  | '-' unary                            { $$ = AST::get_binary_call("__sub",new AST::Int(0),$2); }
+    '!' unary                            { $$ = AST::get_unary_call("moo.not", $2); }
+  | '-' unary                            { $$ = AST::get_binary_call("moo.sub",new AST::Int(0),$2);}
   | apply                                { $$ = $1; }
   ;
 
