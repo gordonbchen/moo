@@ -96,7 +96,7 @@ class BoolType : public Type {
     }
 };
 class UnitType : public Type {
-    std::ostream& print(std::ostream& os) const override { return os << "BoolType"; }
+    std::ostream& print(std::ostream& os) const override { return os << "UnitType"; }
     SubstitPtr unify(TypePtr t) override {
         if (std::dynamic_pointer_cast<VarType>(t) != nullptr) {
             return t->unify(shared_from_this());
