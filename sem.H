@@ -204,7 +204,7 @@ class TypeScheme {
         std::erase_if(filtered_substit->map, [this](const auto& kv){
             return vars.contains(kv.first);
         });
-        type->substitute(filtered_substit);
+        type = type->substitute(filtered_substit);
     }
     std::unordered_set<uint64_t> free_vars() {
         std::unordered_set<uint64_t> fv = type->free_vars();
