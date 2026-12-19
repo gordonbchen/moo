@@ -1,20 +1,27 @@
 #include "build/grammar.h"
 #include "parser.H"
+#include <cerrno>
+#include <cstdio>
 #include <iostream>
+#include <system_error>
 
-Parser::Parser() {}
-Parser::~Parser() {}
+std::unique_ptr<AST::Node> Parser::run(const char *fn) {
+    extern void yyrestart(FILE *);
+    std::unique_ptr<FILE, decltype(&std::fclose)> file(nullptr, &std::fclose);
+    if (fn != nullptr) {
+        file.reset(std::fopen(fn, "r"));
+        if (!file) {
+            throw std::system_error(errno, std::generic_category(), fn);
+        }
+    }
 
-void Parser::run(const char *fn) {
-    extern int yyparse(Parser &);
-    extern FILE *yyin;
-    // extern int yydebug;
-    // yydebug = 1;
-    if (fn != 0)
-        yyin = fopen(fn, "r");
+    yyrestart(file ? file.get() : stdin);
     _failed = false;
-    _root = nullptr;
-    yyparse(*this);
+    // Bison can reduce Top before it rejects trailing input.
+    if (yyparse(*this) != 0 || _failed) {
+        _root.reset();
+    }
+    return std::move(_root);
 }
 
 void Parser::reportSyntaxError(YYLTYPE *loc, const char *msg) {

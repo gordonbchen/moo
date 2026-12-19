@@ -22,6 +22,8 @@ namespace SEM {
 class Type;
 using TypePtr = std::shared_ptr<Type>;
 class VarType;
+class FuncType;
+using FuncTypePtr = std::shared_ptr<FuncType>;
 
 class Substit;
 using SubstitPtr = std::shared_ptr<Substit>;
@@ -163,7 +165,7 @@ class FuncType : public Type {
         if (std::dynamic_pointer_cast<VarType>(t) != nullptr) {
             return t->unify(shared_from_this());
         }
-        std::shared_ptr<FuncType> t_func_type = std::dynamic_pointer_cast<FuncType>(t);
+        FuncTypePtr t_func_type = std::dynamic_pointer_cast<FuncType>(t);
         if (t_func_type == nullptr) {
             std::ostringstream oss;
             oss << "Cannot unify " << *this << " and " << *t << ".\n";
@@ -183,6 +185,11 @@ class FuncType : public Type {
     }
     llvm::Type* llvm_type(llvm::LLVMContext& context) override {
         return llvm::PointerType::get(context, 0);
+    }
+    llvm::FunctionType* llvm_signature(llvm::LLVMContext& context) {
+        return llvm::FunctionType::get(
+            return_type->llvm_type(context), {arg_type->llvm_type(context)}, false
+        );
     }
 };
 

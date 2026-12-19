@@ -8,6 +8,7 @@
 #include <variant>
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Module.h"
+#include "sem.H"
 
 
 namespace AST {
@@ -52,11 +53,12 @@ class Code{
     llvm::LLVMContext context;
     llvm::Module module;
     llvm::IRBuilder<> builder;
-    ScopePtr scope;
-    Code() : context(), module("moo", context), builder(context),
-        scope(std::make_shared<Scope>(nullptr)) {}
+    ScopePtr scope = std::make_shared<Scope>(nullptr);
+    SEM::SubstitPtr substit = std::make_shared<SEM::Substit>();
+    Code() : context(), module("moo", context), builder(context) {}
     void new_scope() { scope = std::make_shared<Scope>(scope); }
     void pop_scope() { scope = scope->prev; }
+    SEM::TypePtr resolve_type(SEM::TypePtr type) { return type->substitute(substit); }
 };
 };
 #endif

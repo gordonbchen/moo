@@ -5,6 +5,7 @@
 #include <memory>
 #include <ostream>
 #include <format>
+#include <sstream>
 #include <string>
 #include <vector>
 #include <utility>
@@ -125,12 +126,8 @@ class Apply : public Expr {
         arg->substitute(substit);
     }
     llvm::Value* codegen(IR::Code& code) override {
-        auto sem_type = std::dynamic_pointer_cast<SEM::FuncType>(func->inferred_type);
-        llvm::FunctionType* sig = llvm::FunctionType::get(
-            sem_type->return_type->llvm_type(code.context),
-            {sem_type->arg_type->llvm_type(code.context)},
-            false
-        );
+        auto sig = std::dynamic_pointer_cast<SEM::FuncType>(code.resolve_type(func->inferred_type))
+            ->llvm_signature(code.context);
         return code.builder.CreateCall(sig, func->codegen(code), {arg->codegen(code)});
     };
 };
@@ -195,7 +192,8 @@ class IfTE : public Expr {
         code.builder.CreateBr(merge_block);
 
         code.builder.SetInsertPoint(merge_block);
-        llvm::PHINode* phi = code.builder.CreatePHI(inferred_type->llvm_type(code.context), 2, "t");
+        llvm::Type* type = code.resolve_type(inferred_type)->llvm_type(code.context);
+        llvm::PHINode* phi = code.builder.CreatePHI(type, 2, "t");
         phi->addIncoming(then_value, last_then_block);
         phi->addIncoming(else_value, last_else_block);
         return phi;
@@ -293,6 +291,7 @@ class UnitParam : public Param {
 class Func : public Expr {
     std::shared_ptr<Param> param;
     std::shared_ptr<Expr> body;
+    std::unordered_map<std::string, llvm::Function*> specialized;
   public:
     Func(Param* _param, Expr* _body) : param(_param), body(_body) {}
     std::ostream& print(std::ostream& os) const override {
@@ -319,27 +318,34 @@ class Func : public Expr {
         param->substitute(substit);
         body->substitute(substit);
     }
-    llvm::Function* get_specialized(IR::Code& code, SEM::TypePtr type, IR::ScopePtr scope) {
-        // TODO:
-    }
-    llvm::Function* declare(IR::Code& code, std::string name, SEM::TypePtr arg_type) {
-        auto generic_type = std::dynamic_pointer_cast<SEM::FuncType>(inferred_type);
-        auto spec_type = std::dynamic_pointer_cast<SEM::FuncType>(
-            generic_type->substitute(generic_type->arg_type->unify(arg_type))
-        );
-        llvm::FunctionType* func_type = llvm::FunctionType::get(
-            spec_type->return_type->llvm_type(code.context),
-            {spec_type->arg_type->llvm_type(code.context)},
-            false
-        );
+    llvm::Function* get_specialized(
+        IR::Code& code, SEM::FuncTypePtr type, IR::ScopePtr decl_scope, const std::string& name
+    ) {
+        // Get cached specialization if exists.
+        std::ostringstream oss;
+        oss << *type;
+        std::string type_name = oss.str();
+        auto it = specialized.find(type_name);
+        if (it != specialized.end()) { return it->second; }
+
+        // Specialize type.
+        SEM::SubstitPtr old_substit = code.substit;
+        auto substit = code.resolve_type(inferred_type)->unify(type);
+        code.substit = std::make_shared<SEM::Substit>(*old_substit)->compose(substit);
+
+        // Declare func.
+        std::string spec_name = std::format("{}.{}", name, type_name);
         llvm::Function* func = llvm::Function::Create(
-            func_type, llvm::Function::ExternalLinkage, name, code.module
+            type->llvm_signature(code.context), llvm::Function::ExternalLinkage,
+            spec_name, code.module
         );
-        return func;
-    }
-    void emit_body(IR::Code& code, llvm::Function* func) {
-        llvm::BasicBlock* prev_block = code.builder.GetInsertBlock();
+        specialized.emplace(type_name, func);
+
+        // Codegen body.
+        IR::ScopePtr old_scope = code.scope;
+        code.scope = decl_scope;
         code.new_scope();
+        llvm::IRBuilderBase::InsertPointGuard guard(code.builder);
 
         auto named_param = std::dynamic_pointer_cast<NamedParam>(param);
         if (named_param != nullptr) {
@@ -351,8 +357,9 @@ class Func : public Expr {
         llvm::Value* body_val = body->codegen(code);
         code.builder.CreateRet(body_val);
 
-        code.pop_scope();
-        code.builder.SetInsertPoint(prev_block);
+        code.scope = old_scope;
+        code.substit = old_substit;
+        return func;
     }
 };
 static Expr* desugar_func(std::vector<Param*>* params, Expr* body) {
@@ -368,9 +375,9 @@ inline llvm::Value* Identifier::codegen(IR::Code& code) {
         return std::get<llvm::Value*>(resolved.symbol);
     }
 
-    auto func_type = std::dynamic_pointer_cast<SEM::FuncType>(inferred_type);
+    auto func_type = std::dynamic_pointer_cast<SEM::FuncType>(code.resolve_type(inferred_type));
     FuncPtr func_node = std::get<FuncPtr>(resolved.symbol);
-    return func_node->get_specialized(code, inferred_type, resolved.declaring_scope);
+    return func_node->get_specialized(code, func_type, resolved.declaring_scope, name);
 };
 
 class Type : public Node {};
