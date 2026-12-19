@@ -73,9 +73,7 @@ class Unit : public Expr {
         inferred_type = std::make_shared<SEM::UnitType>();
         return std::pair(inferred_type, std::make_shared<SEM::Substit>());
     }
-    llvm::Value* codegen(IR::Code& code) override {
-        return llvm::ConstantInt::getBool(code.context, false);
-    };
+    llvm::Value* codegen(IR::Code& code) override { return code.builder.getFalse(); };
 };
 
 class Identifier : public Expr {
@@ -503,6 +501,7 @@ class Program : public Node {
     }
     void substitute_hook(SEM::SubstitPtr substit) override { expr->substitute(substit); }
     llvm::Value* codegen(IR::Code& code) override {
+        code.generate_builtins();
         llvm::FunctionType* main_type = llvm::FunctionType::get(code.builder.getInt32Ty(), false);
         llvm::Function* main = llvm::Function::Create(
             main_type, llvm::Function::ExternalLinkage, "main", code.module

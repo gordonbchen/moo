@@ -48,7 +48,7 @@ class Scope : public std::enable_shared_from_this<Scope> {
     }
 };
 
-class Code{
+class Code {
   public:
     llvm::LLVMContext context;
     llvm::Module module;
@@ -59,6 +59,29 @@ class Code{
     void new_scope() { scope = std::make_shared<Scope>(scope); }
     void pop_scope() { scope = scope->prev; }
     SEM::TypePtr resolve_type(SEM::TypePtr type) { return type->substitute(substit); }
+    void generate_builtins() {
+        llvm::Function* not_func = llvm::Function::Create(
+            llvm::FunctionType::get(builder.getInt1Ty(), {builder.getInt1Ty()}, false),
+            llvm::Function::ExternalLinkage, "moo.not", module
+        );
+        builder.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", not_func));
+        builder.CreateRet(builder.CreateNot(not_func->getArg(0), "t"));
+        scope->add("moo.not", not_func);
+
+        llvm::FunctionCallee printf_func = module.getOrInsertFunction(
+            "printf",
+            llvm::FunctionType::get(builder.getInt32Ty(), {builder.getPtrTy()}, true)
+        );
+        llvm::Function* print_int_func = llvm::Function::Create(
+            llvm::FunctionType::get(builder.getInt1Ty(), {builder.getInt32Ty()}, false),
+            llvm::Function::ExternalLinkage, "print_int", module
+        );
+        builder.SetInsertPoint(llvm::BasicBlock::Create(context,"entry", print_int_func));
+        llvm::Value* int_fmt = builder.CreateGlobalString("%d\n", "int_fmt");
+        builder.CreateCall(printf_func, {int_fmt, print_int_func->getArg(0)}, "t");
+        builder.CreateRet(builder.getFalse());
+        scope->add("print_int", print_int_func);
+    }
 };
 };
 #endif
