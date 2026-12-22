@@ -85,7 +85,7 @@ class Identifier : public Expr {
         return os << "Id(" << name << ")";
     }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        SEM::TypeSchemePtr scheme = env.get(name);
+        SEM::TypeSchemePtr scheme = env.get(name, true, true);
         if (scheme == nullptr) {
             throw std::runtime_error(std::format("Identifier {} is undefined.", name));
         }
@@ -249,7 +249,7 @@ class Block : public Expr {
         return os << '(' << *expr << ')';
     }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        env.new_scope();
+        env.new_scope(false);
         auto [expr_type, s] = expr->infer_type(env);
         env.pop_scope();
         inferred_type = expr_type;
@@ -289,6 +289,7 @@ class UnitParam : public Param {
 class Func : public Expr {
     std::shared_ptr<Param> param;
     std::shared_ptr<Expr> body;
+    SEM::Captures captures;
     std::unordered_map<std::string, llvm::Function*> specialized;
   public:
     Func(Param* _param, Expr* _body) : param(_param), body(_body) {}
@@ -296,7 +297,7 @@ class Func : public Expr {
         return os << "func " << *param << " (\n" << *body << "\n)";
     }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        env.new_scope();
+        env.new_scope(true, &captures);
         auto [param_type, _] = param->infer_type(env);
         auto named_param = std::dynamic_pointer_cast<NamedParam>(param);
         if (named_param != nullptr) {
@@ -345,9 +346,17 @@ class Func : public Expr {
         code.new_scope();
         llvm::IRBuilderBase::InsertPointGuard guard(code.builder);
 
+        // llvm::Value* env = func->getArg(0);
+        // for (size_t i = 0; i < captures.names.size(); ++i) {
+        //     llvm::Value* ptr = code.builder.CreateStructGEP(env_type, env, i);
+        //     const auto& name = captures.names[i];
+        //     llvm::Value* value = code.builder.CreateLoad(env_type->getElementType(i), ptr, name);
+        //     code.scope->add(name, value);
+        // }
+
         auto named_param = std::dynamic_pointer_cast<NamedParam>(param);
         if (named_param != nullptr) {
-            code.scope->add(named_param->name, func->getArg(0));
+            code.scope->add(named_param->name, func->getArg(1));
         }
 
         llvm::BasicBlock* block = llvm::BasicBlock::Create(code.context, "entry", func);
@@ -438,7 +447,7 @@ class Binding : public Stmt {
         return os << " = " << *expr << ";\n";
     }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        if (env.get(name, false) != nullptr) {
+        if (env.get(name, false, false) != nullptr) {
             throw std::runtime_error(std::format("'{}' is already defined in this scope", name));
         }
 
@@ -447,7 +456,7 @@ class Binding : public Stmt {
 
         auto func = std::dynamic_pointer_cast<Func>(expr);
         if (func != nullptr) {
-            env.new_scope();
+            env.new_scope(false);
             env.add(name, std::make_shared<SEM::TypeScheme>(annot_type));
         }
         auto [expr_type, s1] = expr->infer_type(env);
@@ -486,7 +495,7 @@ class Program : public Node {
     Program(Expr* _expr) : expr(_expr) {}
     std::ostream& print(std::ostream& os) const override { return os << *expr; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        env.new_scope();
+        env.new_scope(false);
         env.add_builtin_functions();
         auto [type, s1] = expr->infer_type(env);
         env.pop_scope();

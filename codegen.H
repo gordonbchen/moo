@@ -60,27 +60,38 @@ class Code {
     void pop_scope() { scope = scope->prev; }
     SEM::TypePtr resolve_type(SEM::TypePtr type) { return type->substitute(substit); }
     void generate_builtins() {
+        auto not_type = llvm::FunctionType::get(
+            builder.getInt1Ty(), {builder.getPtrTy(0), builder.getInt1Ty()}, false
+        );
         llvm::Function* not_func = llvm::Function::Create(
-            llvm::FunctionType::get(builder.getInt1Ty(), {builder.getInt1Ty()}, false),
-            llvm::Function::ExternalLinkage, "moo.not", module
+            not_type, llvm::Function::ExternalLinkage, "moo.not", module
         );
         builder.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", not_func));
-        builder.CreateRet(builder.CreateNot(not_func->getArg(0), "t"));
+        builder.CreateRet(builder.CreateNot(not_func->getArg(1), "t"));
         scope->add("moo.not", not_func);
 
         llvm::FunctionCallee printf_func = module.getOrInsertFunction(
-            "printf",
-            llvm::FunctionType::get(builder.getInt32Ty(), {builder.getPtrTy()}, true)
+            "printf", llvm::FunctionType::get(builder.getInt32Ty(), {builder.getPtrTy(0)}, true)
+        );
+        auto print_int_type = llvm::FunctionType::get(
+            builder.getInt1Ty(), {builder.getPtrTy(0), builder.getInt32Ty()}, false
         );
         llvm::Function* print_int_func = llvm::Function::Create(
-            llvm::FunctionType::get(builder.getInt1Ty(), {builder.getInt32Ty()}, false),
-            llvm::Function::ExternalLinkage, "print_int", module
+            print_int_type, llvm::Function::ExternalLinkage, "print_int", module
         );
         builder.SetInsertPoint(llvm::BasicBlock::Create(context,"entry", print_int_func));
         llvm::Value* int_fmt = builder.CreateGlobalString("%d\n", "int_fmt");
-        builder.CreateCall(printf_func, {int_fmt, print_int_func->getArg(0)}, "t");
+        builder.CreateCall(printf_func, {int_fmt, print_int_func->getArg(1)}, "t");
         builder.CreateRet(builder.getFalse());
         scope->add("print_int", print_int_func);
+
+        // llvm::Function* add_func = llvm::Function::Create(
+        //     llvm::FunctionType::get(builder.getPtrTy(0), {builder.getInt32Ty()}, false),
+        //     llvm::Function::ExternalLinkage, "moo.add", module
+        // );
+        // builder.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", not_func));
+        // builder.CreateRet(builder.CreateNot(not_func->getArg(0), "t"));
+        // scope->add("moo.add", add_func);
     }
 };
 };

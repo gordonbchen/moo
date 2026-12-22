@@ -184,11 +184,13 @@ class FuncType : public Type {
         return fv1;
     }
     llvm::Type* llvm_type(llvm::LLVMContext& context) override {
-        return llvm::PointerType::get(context, 0);
+        auto ptr = llvm::PointerType::get(context, 0);
+        return llvm::StructType::get(context, {ptr, ptr});
     }
     llvm::FunctionType* llvm_signature(llvm::LLVMContext& context) {
         return llvm::FunctionType::get(
-            return_type->llvm_type(context), {arg_type->llvm_type(context)}, false
+            return_type->llvm_type(context),
+            {llvm::PointerType::get(context, 0), arg_type->llvm_type(context)}, false
         );
     }
 };
@@ -222,10 +224,22 @@ class TypeScheme {
     }
 };
 
+struct Captures {
+    std::vector<std::string> names;
+    std::unordered_map<std::string, int> name_idxs;
+    void add(const std::string& name) {
+        if (name_idxs.try_emplace(name, name_idxs.size()).second) {
+            names.emplace_back(name);
+        }
+    }
+};
+
 class Scope {
   public:
+    bool func_scope;
+    Captures* captures;
     std::unordered_map<std::string, TypeSchemePtr> map;
-    Scope() {}
+    Scope(bool _func_scope, Captures* _captures) : func_scope(_func_scope), captures(_captures) {}
     TypeSchemePtr get(const std::string &name) const {
         auto it = map.find(name);
         return (it == map.end()) ? nullptr : it->second;
@@ -297,14 +311,25 @@ class Env {
   public:
     Env() {}
     void pop_scope() { scopes.pop_back(); }
-    void new_scope() { scopes.emplace_back(std::make_shared<Scope>()); }
-    TypeSchemePtr get(const std::string& name, bool rec = true) {
+    void new_scope(bool func_scope, Captures* captures = nullptr) {
+        scopes.emplace_back(std::make_shared<Scope>(func_scope, captures));
+    }
+    TypeSchemePtr get(const std::string& name, bool rec, bool capture) {
         if (!rec) { return scopes.back()->get(name); }
+        TypeSchemePtr type_scheme = nullptr;
+        ScopePtr last_func_scope = nullptr;
         for (const ScopePtr scope : std::views::reverse(scopes)) {
-            TypeSchemePtr p = scope->get(name);
-            if (p != nullptr) { return p; }
+            if (scope->func_scope) { last_func_scope = scope; }
+            type_scheme = scope->get(name);
+            if (type_scheme != nullptr) { break; }
         }
-        return nullptr;
+        if ((last_func_scope != nullptr) && capture) {
+            for (const ScopePtr scope : std::views::reverse(scopes)) {
+                if (scope == last_func_scope) { break; }
+                if (scope->captures != nullptr) { scope->captures->add(name); }
+            }
+        }
+        return type_scheme;
     }
     void add(const std::string& name, TypeSchemePtr type_scheme) {
         bool inserted = scopes.back()->map.emplace(name, type_scheme).second;
