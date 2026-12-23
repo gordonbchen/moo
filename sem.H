@@ -17,6 +17,9 @@
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/LLVMContext.h"
 
+namespace IR {
+class Code;
+}
 
 namespace SEM {
 class Type;
@@ -225,21 +228,17 @@ class TypeScheme {
 };
 
 struct Captures {
-    std::vector<std::string> names;
-    std::unordered_map<std::string, int> name_idxs;
-    void add(const std::string& name) {
-        if (name_idxs.try_emplace(name, name_idxs.size()).second) {
-            names.emplace_back(name);
-        }
-    }
+    std::unordered_set<std::string> names;
+    llvm::StructType* get_env_type(IR::Code& code);
+    llvm::Value* to_env(IR::Code& code);
+    void unpack_env(llvm::Value* env, IR::Code& code);
 };
 
 class Scope {
   public:
-    bool func_scope;
-    Captures* captures;
     std::unordered_map<std::string, TypeSchemePtr> map;
-    Scope(bool _func_scope, Captures* _captures) : func_scope(_func_scope), captures(_captures) {}
+    Captures* captures;
+    Scope(Captures* _captures = nullptr) : captures(_captures) {}
     TypeSchemePtr get(const std::string &name) const {
         auto it = map.find(name);
         return (it == map.end()) ? nullptr : it->second;
@@ -306,30 +305,34 @@ class Scope {
     }
 };
 
+const std::unordered_set<std::string> builtin_names{
+    "moo.add", "moo.sub", "moo.mul", "moo.div",
+    "moo.eq", "moo.neq", "moo.lt", "moo.gt", "moo.lte", "moo.gte",
+    "moo.not", "print_int"
+};
 class Env {
     std::vector<ScopePtr> scopes;
   public:
     Env() {}
     void pop_scope() { scopes.pop_back(); }
-    void new_scope(bool func_scope, Captures* captures = nullptr) {
-        scopes.emplace_back(std::make_shared<Scope>(func_scope, captures));
+    void new_scope(Captures* captures = nullptr) {
+        scopes.emplace_back(std::make_shared<Scope>(captures));
     }
     TypeSchemePtr get(const std::string& name, bool rec, bool capture) {
         if (!rec) { return scopes.back()->get(name); }
-        TypeSchemePtr type_scheme = nullptr;
-        ScopePtr last_func_scope = nullptr;
         for (const ScopePtr scope : std::views::reverse(scopes)) {
-            if (scope->func_scope) { last_func_scope = scope; }
-            type_scheme = scope->get(name);
-            if (type_scheme != nullptr) { break; }
-        }
-        if ((last_func_scope != nullptr) && capture) {
-            for (const ScopePtr scope : std::views::reverse(scopes)) {
-                if (scope == last_func_scope) { break; }
-                if (scope->captures != nullptr) { scope->captures->add(name); }
+            auto scheme = scope->get(name);
+            if (scheme != nullptr) {
+                if (capture && !builtin_names.contains(name)) {
+                    for (const ScopePtr scopej : std::views::reverse(scopes)) {
+                        if (scope == scopej) { break; }
+                        if (scopej->captures != nullptr) { scopej->captures->names.emplace(name);  }
+                    }
+                }
+                return scheme;
             }
         }
-        return type_scheme;
+        return nullptr;
     }
     void add(const std::string& name, TypeSchemePtr type_scheme) {
         bool inserted = scopes.back()->map.emplace(name, type_scheme).second;
