@@ -292,9 +292,9 @@ class UnitParam : public Param {
 class Func : public Expr {
     std::shared_ptr<Param> param;
     std::shared_ptr<Expr> body;
-    SEM::Captures captures;
     std::unordered_map<std::string, llvm::Function*> specialized;
   public:
+    SEM::Captures captures;
     Func(Param* _param, Expr* _body) : param(_param), body(_body) {}
     std::ostream& print(std::ostream& os) const override {
         return os << "func " << *param << " (\n" << *body << "\n)";
@@ -322,25 +322,18 @@ class Func : public Expr {
     }
     llvm::Value* codegen(IR::Code& code) override {
         auto type = std::dynamic_pointer_cast<SEM::FuncType>(code.resolve_type(inferred_type));
-        llvm::Function* func = get_specialized(code, type, code.scope, "lambda");
-        return make_closure(code, func, code.scope);
-    }
-    llvm::Value* make_closure(IR::Code& code, llvm::Function* func, IR::ScopePtr decl_scope) {
-        IR::ScopePtr old_scope = code.scope;
-        code.scope = decl_scope;
+        llvm::Function* func = get_specialized(code, type, code.scope, "moo.lambda");
         llvm::Value* env = captures.to_env(code);
-        llvm::Value* closure = code.make_closure(func, env);
-        code.scope = old_scope;
-        return closure;
+        return code.make_closure(func, env);
     }
     llvm::Function* get_specialized(
         IR::Code& code, SEM::FuncTypePtr type, IR::ScopePtr decl_scope, const std::string& name
     ) {
         // Get cached specialization if exists.
         std::ostringstream oss;
-        oss << *type;
-        std::string type_name = oss.str();
-        auto it = specialized.find(type_name);
+        oss << *type << ':' << decl_scope->id;
+        std::string cache_key = oss.str();
+        auto it = specialized.find(cache_key);
         if (it != specialized.end()) { return it->second; }
 
         // Specialize type.
@@ -349,24 +342,26 @@ class Func : public Expr {
         code.substit = std::make_shared<SEM::Substit>(*old_substit)->compose(substit);
 
         // Declare func.
-        std::string spec_name = std::format("{}.{}", name, type_name);
+        std::string spec_name = std::format("{}.{}", name, cache_key);
         llvm::Function* func = llvm::Function::Create(
             type->llvm_signature(code.context), llvm::Function::ExternalLinkage,
             spec_name, code.module
         );
-        specialized.emplace(type_name, func);
+        specialized.emplace(cache_key, func);
 
         // Codegen body.
         IR::ScopePtr old_scope = code.scope;
         code.scope = decl_scope;
-        code.new_scope();
-        llvm::IRBuilderBase::InsertPointGuard guard(code.builder);
 
+        llvm::IRBuilderBase::InsertPointGuard guard(code.builder);
         llvm::BasicBlock* block = llvm::BasicBlock::Create(code.context, "entry", func);
         code.builder.SetInsertPoint(block);
 
+        code.new_scope();
+        code.scope->add(name, code.make_closure(func, func->getArg(0)));
         captures.unpack_env(func->getArg(0), code);
 
+        code.new_scope();
         auto named_param = std::dynamic_pointer_cast<NamedParam>(param);
         if (named_param != nullptr) {
             code.scope->add(named_param->name, func->getArg(1));
@@ -388,15 +383,17 @@ static Expr* desugar_func(std::vector<Param*>* params, Expr* body) {
     return body;
 }
 inline llvm::Value* Identifier::codegen(IR::Code& code) {
-    IR::ResolvedSymbol resolved = code.scope->get(name);
-    if (std::holds_alternative<llvm::Value*>(resolved.symbol)) {
-        return std::get<llvm::Value*>(resolved.symbol);
+    IR::Symbol symbol = code.scope->get(name);
+    if (std::holds_alternative<llvm::Value*>(symbol)) {
+        return std::get<llvm::Value*>(symbol);
     }
 
+    IR::NamedFunc named_func = std::get<IR::NamedFunc>(symbol);
     auto func_type = std::dynamic_pointer_cast<SEM::FuncType>(code.resolve_type(inferred_type));
-    FuncPtr func_node = std::get<FuncPtr>(resolved.symbol);
-    auto func = func_node->get_specialized(code, func_type, resolved.decl_scope, name);
-    return func_node->make_closure(code, func, resolved.decl_scope);
+    auto func = named_func.func->get_specialized(
+        code, func_type, named_func.decl_scope.lock(), name
+    );
+    return code.make_closure(func, named_func.env);
 };
 
 class Type : public Node {};
@@ -492,7 +489,8 @@ class Binding : public Stmt {
     llvm::Value* codegen(IR::Code& code) override {
         auto func = std::dynamic_pointer_cast<Func>(expr);
         if (func != nullptr) {
-            code.scope->add(name, func);
+            func->captures.names.erase(name);
+            code.scope->add(name, IR::NamedFunc{func, func->captures.to_env(code), code.scope});
             return nullptr;
         }
         llvm::Value* value = expr->codegen(code);
@@ -535,5 +533,4 @@ class Program : public Node {
     }
 };
 }; // namespace AST
-
 #endif

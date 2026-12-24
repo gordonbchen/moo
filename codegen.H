@@ -22,29 +22,31 @@ using ScopePtr = std::shared_ptr<Scope>;
 
 class Code;
 
-using Symbol = std::variant<llvm::Value*, AST::FuncPtr>;
-struct ResolvedSymbol {
-    Symbol symbol;
-    ScopePtr decl_scope;
-    llvm::Type* get_llvm_type(llvm::LLVMContext& context) {
-        if (std::holds_alternative<llvm::Value*>(symbol)) {
-            return std::get<llvm::Value*>(symbol)->getType();
-        }
-        auto ptr = llvm::PointerType::get(context, 0);
-        return llvm::StructType::get(context, {ptr, ptr});
-    }
+struct NamedFunc {
+    AST::FuncPtr func;
+    llvm::Value* env;
+    std::weak_ptr<Scope> decl_scope;
+    NamedFunc(AST::FuncPtr _func, llvm::Value* _env, std::weak_ptr<Scope> _decl_scope) :
+        func(_func), env(_env), decl_scope(_decl_scope) {}
 };
+using Symbol = std::variant<llvm::Value*, NamedFunc>;
+inline llvm::Value* get_symbol_llvm_value(Symbol symbol) {
+    if (std::holds_alternative<llvm::Value*>(symbol)) {
+        return std::get<llvm::Value*>(symbol);
+    }
+    return std::get<NamedFunc>(symbol).env;
+}
 
 class Scope : public std::enable_shared_from_this<Scope> {
     inline static int next_id = 0;
-    int id;
     std::unordered_map<std::string, Symbol> symbols;
   public:
+    int id;
     ScopePtr prev;
     Scope(ScopePtr _prev) : id(next_id++), prev(_prev) {}
-    ResolvedSymbol get(const std::string& name) {
+    Symbol get(const std::string& name) {
         auto it = symbols.find(name);
-        if (it != symbols.end()) { return {it->second, shared_from_this()}; }
+        if (it != symbols.end()) { return it->second; }
 
         if (prev != nullptr) { return prev->get(name); }
         throw std::runtime_error(std::format("'{}' is undefined.", name));
@@ -120,28 +122,29 @@ class Code {
 inline llvm::StructType* SEM::Captures::get_env_type(IR::Code& code) {
     std::vector<llvm::Type*> capture_types;
     for (const auto& name : names) {
-        capture_types.emplace_back(code.scope->get(name).get_llvm_type(code.context));
+        capture_types.emplace_back(get_symbol_llvm_value(code.scope->get(name))->getType());
     }
     return llvm::StructType::get(code.context, capture_types);
 }
 inline llvm::Value* SEM::Captures::to_env(IR::Code& code) {
-    llvm::Value* env = llvm::ConstantPointerNull::get(llvm::PointerType::get(code.context, 0));
-    if (!names.empty()) {
-        llvm::FunctionType* malloc_type = llvm::FunctionType::get(
-            llvm::PointerType::getUnqual(code.context), {code.builder.getInt64Ty()}, false
-        );
-        auto malloc_func = code.module.getOrInsertFunction("malloc", malloc_type);
+    if (names.empty()) {
+        return llvm::ConstantPointerNull::get(llvm::PointerType::get(code.context, 0));
+    }
 
-        llvm::StructType* env_type = get_env_type(code);
-        uint64_t env_size = code.module.getDataLayout().getTypeAllocSize(env_type);
-        env = code.builder.CreateCall(malloc_func, {code.builder.getInt64(env_size)}, "env");
+    llvm::FunctionType* malloc_type = llvm::FunctionType::get(
+        llvm::PointerType::getUnqual(code.context), {code.builder.getInt64Ty()}, false
+    );
+    auto malloc_func = code.module.getOrInsertFunction("malloc", malloc_type);
 
-        int i = 0;
-        for (const auto& name : names) {
-            llvm::Value* ptr = code.builder.CreateStructGEP(env_type, env, i++, "env_arg");
-            auto* value = code.scope->get(name).get_llvm_value(code);
-            code.builder.CreateStore(value, ptr);
-        }
+    llvm::StructType* env_type = get_env_type(code);
+    uint64_t env_size = code.module.getDataLayout().getTypeAllocSize(env_type);
+    auto env = code.builder.CreateCall(malloc_func, {code.builder.getInt64(env_size)}, "env");
+
+    int i = 0;
+    for (const auto& name : names) {
+        llvm::Value* ptr = code.builder.CreateStructGEP(env_type, env, i++, "env_arg");
+        auto* value = get_symbol_llvm_value(code.scope->get(name));
+        code.builder.CreateStore(value, ptr);
     }
     return env;
 }
@@ -151,7 +154,15 @@ inline void SEM::Captures::unpack_env(llvm::Value* env, IR::Code& code) {
     for (const auto& name : names) {
         llvm::Value* ptr = code.builder.CreateStructGEP(env_type, env, i);
         llvm::Value* value = code.builder.CreateLoad(env_type->getElementType(i++), ptr, name);
-        code.scope->add(name, value);
+
+        auto symbol = code.scope->get(name);
+        if (std::holds_alternative<llvm::Value*>(symbol)) {
+            code.scope->add(name, value);
+            continue;
+        }
+        auto named_func = std::get<IR::NamedFunc>(symbol);
+        named_func.env = value;
+        code.scope->add(name, named_func);
     }
 }
 #endif
