@@ -80,6 +80,15 @@ class Code {
         closure = builder.CreateInsertValue(closure, env, {0}, "with_env");
         return builder.CreateInsertValue(closure, func, {1}, "with_func");
     }
+    llvm::Value* generate_malloc(llvm::StructType* struct_type) {
+        llvm::FunctionType* malloc_type = llvm::FunctionType::get(
+            llvm::PointerType::getUnqual(context), {builder.getInt64Ty()}, false
+        );
+        auto malloc_func = module.getOrInsertFunction("malloc", malloc_type);
+
+        uint64_t struct_size = module.getDataLayout().getTypeAllocSize(struct_type);
+        return builder.CreateCall(malloc_func, {builder.getInt64(struct_size)}, "struct");
+    }
     void generate_builtins() {
         // moo.not.
         auto not_type = llvm::FunctionType::get(
@@ -108,13 +117,30 @@ class Code {
         builder.CreateRet(builder.getFalse());
         scope->add("print_int", make_closure(print_int_func));
 
-        // llvm::Function* add_func = llvm::Function::Create(
-        //     llvm::FunctionType::get(builder.getPtrTy(0), {builder.getInt32Ty()}, false),
-        //     llvm::Function::ExternalLinkage, "moo.add", module
-        // );
-        // builder.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", not_func));
-        // builder.CreateRet(builder.CreateNot(not_func->getArg(0), "t"));
-        // scope->add("moo.add", add_func);
+        // moo.add.
+        auto add_inner_type = llvm::FunctionType::get(
+            builder.getInt32Ty(), {builder.getPtrTy(0), builder.getInt32Ty()}, false
+        );
+        auto add_inner_func = llvm::Function::Create(
+            add_inner_type, llvm::Function::ExternalLinkage, "moo.add_inner", module
+        );
+        builder.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", add_inner_func));
+        auto x = builder.CreateLoad(builder.getInt32Ty(), add_inner_func->getArg(0), "x");
+        auto res = builder.CreateAdd(x, add_inner_func->getArg(1), "res");
+        builder.CreateRet(res);
+
+        auto add_type = llvm::FunctionType::get(
+            llvm::StructType::get(context, {builder.getPtrTy(0), builder.getPtrTy(0)}, false),
+            {builder.getPtrTy(0), builder.getInt32Ty()}, false
+        );
+        auto add_func = llvm::Function::Create(
+            add_type, llvm::Function::ExternalLinkage, "moo.add", module
+        );
+        builder.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", add_func));
+        auto env = generate_malloc(llvm::StructType::get(context, {builder.getInt32Ty()}, false));
+        builder.CreateStore(add_func->getArg(1), env);
+        builder.CreateRet(make_closure(add_inner_func, env));
+        scope->add("moo.add", make_closure(add_func));
     }
 };
 }; // namespace IR
@@ -131,14 +157,8 @@ inline llvm::Value* SEM::Captures::to_env(IR::Code& code) {
         return llvm::ConstantPointerNull::get(llvm::PointerType::get(code.context, 0));
     }
 
-    llvm::FunctionType* malloc_type = llvm::FunctionType::get(
-        llvm::PointerType::getUnqual(code.context), {code.builder.getInt64Ty()}, false
-    );
-    auto malloc_func = code.module.getOrInsertFunction("malloc", malloc_type);
-
     llvm::StructType* env_type = get_env_type(code);
-    uint64_t env_size = code.module.getDataLayout().getTypeAllocSize(env_type);
-    auto env = code.builder.CreateCall(malloc_func, {code.builder.getInt64(env_size)}, "env");
+    auto env = code.generate_malloc(env_type);
 
     int i = 0;
     for (const auto& name : names) {
