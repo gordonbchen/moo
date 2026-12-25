@@ -162,7 +162,7 @@ class IfTE : public Expr {
         auto [else_type, s4] = else_->infer_type(env);
         env.substitute(s4);
 
-        SEM::SubstitPtr s5 = then_type->unify(else_type);
+        SEM::SubstitPtr s5 = then_type->substitute(s4)->unify(else_type);
         env.substitute(s5);
         else_type = else_type->substitute(s5);
         inferred_type = else_type;
