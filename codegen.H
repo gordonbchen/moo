@@ -117,30 +117,52 @@ class Code {
         builder.CreateRet(builder.getFalse());
         scope->add("print_int", make_closure(print_int_func));
 
-        // moo.add.
-        auto add_inner_type = llvm::FunctionType::get(
-            builder.getInt32Ty(), {builder.getPtrTy(0), builder.getInt32Ty()}, false
-        );
-        auto add_inner_func = llvm::Function::Create(
-            add_inner_type, llvm::Function::ExternalLinkage, "moo.add_inner", module
-        );
-        builder.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", add_inner_func));
-        auto x = builder.CreateLoad(builder.getInt32Ty(), add_inner_func->getArg(0), "x");
-        auto res = builder.CreateAdd(x, add_inner_func->getArg(1), "res");
-        builder.CreateRet(res);
+        generate_binary_builtin("moo.add", builder.getInt32Ty(),
+                                [&](auto x, auto y) { return builder.CreateAdd(x, y, "t"); });
+        generate_binary_builtin("moo.sub", builder.getInt32Ty(),
+                                [&](auto x, auto y) { return builder.CreateSub(x, y, "t"); });
+        generate_binary_builtin("moo.mul", builder.getInt32Ty(),
+                                [&](auto x, auto y) { return builder.CreateMul(x, y, "t"); });
+        generate_binary_builtin("moo.div", builder.getInt32Ty(),
+                                [&](auto x, auto y) { return builder.CreateSDiv(x, y, "t"); });
 
-        auto add_type = llvm::FunctionType::get(
+        generate_binary_builtin("moo.eq", builder.getInt1Ty(),
+                                [&](auto x, auto y) { return builder.CreateICmpEQ(x, y, "t"); });
+        generate_binary_builtin("moo.neq", builder.getInt1Ty(),
+                                [&](auto x, auto y) { return builder.CreateICmpNE(x, y, "t"); });
+
+        generate_binary_builtin("moo.lt", builder.getInt1Ty(),
+                                [&](auto x, auto y) { return builder.CreateICmpSLT(x, y, "t"); });
+        generate_binary_builtin("moo.lte", builder.getInt1Ty(),
+                                [&](auto x, auto y) { return builder.CreateICmpSLE(x, y, "t"); });
+        generate_binary_builtin("moo.gt", builder.getInt1Ty(),
+                                [&](auto x, auto y) { return builder.CreateICmpSGT(x, y, "t"); });
+        generate_binary_builtin("moo.gte", builder.getInt1Ty(),
+                                [&](auto x, auto y) { return builder.CreateICmpSGE(x, y, "t"); });
+    }
+    void generate_binary_builtin(const std::string& name, llvm::Type* ret_type, auto op) {
+        auto inner_type = llvm::FunctionType::get(
+            ret_type, {builder.getPtrTy(0), builder.getInt32Ty()}, false
+        );
+        auto inner_func = llvm::Function::Create(
+            inner_type, llvm::Function::ExternalLinkage, std::format("{}.inner", name), module
+        );
+        builder.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", inner_func));
+        auto x = builder.CreateLoad(builder.getInt32Ty(), inner_func->getArg(0), "x");
+        builder.CreateRet(op(x, inner_func->getArg(1)));
+
+        auto outer_type = llvm::FunctionType::get(
             llvm::StructType::get(context, {builder.getPtrTy(0), builder.getPtrTy(0)}, false),
             {builder.getPtrTy(0), builder.getInt32Ty()}, false
         );
-        auto add_func = llvm::Function::Create(
-            add_type, llvm::Function::ExternalLinkage, "moo.add", module
+        auto outer_func = llvm::Function::Create(
+            outer_type, llvm::Function::ExternalLinkage, name, module
         );
-        builder.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", add_func));
+        builder.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", outer_func));
         auto env = generate_malloc(llvm::StructType::get(context, {builder.getInt32Ty()}, false));
-        builder.CreateStore(add_func->getArg(1), env);
-        builder.CreateRet(make_closure(add_inner_func, env));
-        scope->add("moo.add", make_closure(add_func));
+        builder.CreateStore(outer_func->getArg(1), env);
+        builder.CreateRet(make_closure(inner_func, env));
+        scope->add(name, make_closure(outer_func));
     }
 };
 }; // namespace IR
