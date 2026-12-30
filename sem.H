@@ -228,61 +228,66 @@ class TypeScheme {
 };
 
 struct Captures {
-    std::unordered_set<std::string> names;
+    std::unordered_set<uint64_t> ids;
     llvm::StructType* get_env_type(IR::Code& code);
     llvm::Value* to_env(IR::Code& code);
     void unpack_env(llvm::Value* env, IR::Code& code);
 };
 
 class Scope {
+    inline static int64_t next_id = 0;
+    std::unordered_map<std::string, int64_t> names_to_ids;
+    std::unordered_map<int64_t, TypeSchemePtr> ids_to_schemes;
   public:
-    std::unordered_map<std::string, TypeSchemePtr> map;
     Captures* captures;
     Scope(Captures* _captures = nullptr) : captures(_captures) {}
-    TypeSchemePtr get(const std::string &name) const {
-        auto it = map.find(name);
-        return (it == map.end()) ? nullptr : it->second;
+    std::pair<int64_t, TypeSchemePtr> get_name(const std::string &name) const {
+        auto it = names_to_ids.find(name);
+        if (it == names_to_ids.end()){
+            return {-1, nullptr};
+        }
+        int64_t id = it->second;
+        return {id, ids_to_schemes.at(id)};
+    }
+    int64_t add_name(const std::string& name, TypeSchemePtr scheme, int64_t id) {
+        if (get_name(name).second != nullptr) {
+            throw std::runtime_error(std::format("'{}' is already defined in scope.", name));
+        }
+        if (id == -1) { id = next_id++; }
+        names_to_ids.insert_or_assign(name, id);
+        ids_to_schemes.insert_or_assign(id, scheme);
+        return id;
     }
     void substitute(SubstitPtr substit) {
-        for (auto& [_, scheme] : map) {
+        for (auto& [_, scheme] : ids_to_schemes) {
             scheme->substitute(substit);
         }
     }
     std::unordered_set<uint64_t> free_vars() const {
         std::unordered_set<uint64_t> fv;
-        for (auto& [_, scheme] : map) {
+        for (auto& [_, scheme] : ids_to_schemes) {
             fv.merge(scheme->free_vars());
         }
         return fv;
     }
-    void add_builtin_functions() {
-        constexpr std::array<std::string_view, 4> arith_ops = {
-            "moo.add", "moo.sub", "moo.mul", "moo.div"
-        };
-        for (std::string_view op : arith_ops) {
+    std::unordered_map<std::string, int64_t> add_builtins() {
+        std::unordered_map<std::string, int64_t> builtin_ids;
+        const std::array<std::string, 4> arith_ops = {"moo.add", "moo.sub", "moo.mul", "moo.div"};
+        for (const std::string& op : arith_ops) {
             auto type = std::make_shared<SEM::FuncType>(
                 std::make_shared<SEM::IntType>(),
                 std::make_shared<SEM::FuncType>(
                     std::make_shared<SEM::IntType>(), std::make_shared<SEM::IntType>()
                 )
             );
-            map.emplace(op, std::make_shared<SEM::TypeScheme>(type));
+            builtin_ids.emplace(op, add_name(op, std::make_shared<SEM::TypeScheme>(type), -1));
         }
 
-        // TODO: eq and neq on bools too.
-        // constexpr std::array<std::string_view, 2> eq_ops = {"moo.eq", "moo.neq"};
-        // for (std::string_view op : eq_ops) {
-        //     auto var = SEM::VarType::create();
-        //     auto type = std::make_shared<SEM::FuncType>(
-        //         var, std::make_shared<SEM::FuncType>(var, std::make_shared<SEM::BoolType>())
-        //     );
-        //     auto vars = std::unordered_set<uint64_t>{var->id};
-        //     map.emplace(op, std::make_shared<SEM::TypeScheme>(type, vars));
-        // }
-        constexpr std::array<std::string_view, 6> arith_cmp_ops = {
+        // TODO: eq and neq on bools.
+        const std::array<std::string, 6> arith_cmp_ops = {
             "moo.eq", "moo.neq", "moo.lt", "moo.gt", "moo.lte", "moo.gte"
         };
-        for (std::string_view op : arith_cmp_ops) {
+        for (const std::string& op : arith_cmp_ops) {
             auto type = std::make_shared<SEM::FuncType>(
                 std::make_shared<SEM::IntType>(),
                 std::make_shared<SEM::FuncType>(
@@ -290,22 +295,27 @@ class Scope {
                     std::make_shared<SEM::BoolType>()
                 )
             );
-            map.emplace(op, std::make_shared<SEM::TypeScheme>(type));
+            builtin_ids.emplace(op, add_name(op, std::make_shared<SEM::TypeScheme>(type), -1));
         }
 
         auto not_type = std::make_shared<SEM::FuncType>(
             std::make_shared<SEM::BoolType>(), std::make_shared<SEM::BoolType>()
         );
-        map.emplace("moo.not", std::make_shared<SEM::TypeScheme>(not_type));
+        builtin_ids.emplace(
+            "moo.not", add_name("moo.not", std::make_shared<SEM::TypeScheme>(not_type), -1)
+        );
 
         auto print_int_type = std::make_shared<SEM::FuncType>(
             std::make_shared<SEM::IntType>(), std::make_shared<SEM::UnitType>()
         );
-        map.emplace("print_int", std::make_shared<TypeScheme>(print_int_type));
+        builtin_ids.emplace(
+            "print_int", add_name("print_int", std::make_shared<TypeScheme>(print_int_type), -1)
+        );
+        return builtin_ids;
     }
 };
 
-const std::unordered_set<std::string> builtin_names{
+const std::unordered_set<std::string> builtin_names {
     "moo.add", "moo.sub", "moo.mul", "moo.div",
     "moo.eq", "moo.neq", "moo.lt", "moo.gt", "moo.lte", "moo.gte",
     "moo.not", "print_int"
@@ -318,27 +328,25 @@ class Env {
     void new_scope(Captures* captures = nullptr) {
         scopes.emplace_back(std::make_shared<Scope>(captures));
     }
-    TypeSchemePtr get(const std::string& name, bool rec, bool capture) {
-        if (!rec) { return scopes.back()->get(name); }
+    std::pair<int64_t, TypeSchemePtr> get_name(const std::string& name, bool rec, bool capture) {
+        if (!rec) { return scopes.back()->get_name(name); }
+
         for (const ScopePtr scope : std::views::reverse(scopes)) {
-            auto scheme = scope->get(name);
+            auto [id, scheme] = scope->get_name(name);
             if (scheme != nullptr) {
                 if (capture && !builtin_names.contains(name)) {
                     for (const ScopePtr scopej : std::views::reverse(scopes)) {
                         if (scope == scopej) { break; }
-                        if (scopej->captures != nullptr) { scopej->captures->names.emplace(name);  }
+                        if (scopej->captures != nullptr) { scopej->captures->ids.emplace(id);  }
                     }
                 }
-                return scheme;
+                return {id, scheme};
             }
         }
-        return nullptr;
+        return {-1, nullptr};
     }
-    void add(const std::string& name, TypeSchemePtr type_scheme) {
-        bool inserted = scopes.back()->map.emplace(name, type_scheme).second;
-        if (!inserted) {
-            throw std::runtime_error(std::format("'{}' is already defined in this scope", name));
-        }
+    int64_t add_name(const std::string& name, TypeSchemePtr scheme, int64_t id) {
+        return scopes.back()->add_name(name, scheme, id);
     }
     void substitute(SubstitPtr substit) {
         for (ScopePtr scope : scopes) {
@@ -352,13 +360,11 @@ class Env {
         }
         return fv;
     }
-    void add_builtin_functions() {
+    std::unordered_map<std::string, int64_t> add_builtins() {
         if (scopes.size() != 1) {
-            std::ostringstream oss;
-            oss << "Only add builtins to global scope. Found " << scopes.size() << " scopes.";
-            throw std::runtime_error(oss.str());
+            throw std::runtime_error(std::format("Only add builtins to global scope."));
         }
-        scopes[0]->add_builtin_functions();
+        return scopes[0]->add_builtins();
     }
 };
 

@@ -38,23 +38,23 @@ inline llvm::Value* get_symbol_llvm_value(Symbol symbol) {
 }
 
 class Scope : public std::enable_shared_from_this<Scope> {
-    inline static int next_id = 0;
-    std::unordered_map<std::string, Symbol> symbols;
+    inline static uint64_t next_scope_id = 0;
+    std::unordered_map<int64_t, Symbol> ids_to_symbols;
   public:
-    int id;
+    uint64_t scope_id;
     ScopePtr prev;
-    Scope(ScopePtr _prev) : id(next_id++), prev(_prev) {}
-    Symbol get(const std::string& name) {
-        auto it = symbols.find(name);
-        if (it != symbols.end()) { return it->second; }
+    Scope(ScopePtr _prev) : scope_id(next_scope_id++), prev(_prev) {}
+    Symbol get_symbol(int64_t id) {
+        auto it = ids_to_symbols.find(id);
+        if (it != ids_to_symbols.end()) { return it->second; }
 
-        if (prev != nullptr) { return prev->get(name); }
-        throw std::runtime_error(std::format("'{}' is undefined.", name));
+        if (prev != nullptr) { return prev->get_symbol(id); }
+        throw std::runtime_error(std::format("Symbol '{}' is undefined.", id));
     }
-    void add(const std::string& name, Symbol value) {
-        bool inserted = symbols.emplace(name, value).second;
+    void add_symbol(int64_t id, Symbol value) {
+        bool inserted = ids_to_symbols.emplace(id, value).second;
         if (!inserted) {
-            throw std::runtime_error(std::format("'{}' is already defined in this scope", name));
+            throw std::runtime_error(std::format("'{}' is already defined in this scope", id));
         }
     }
 };
@@ -89,7 +89,7 @@ class Code {
         uint64_t struct_size = module.getDataLayout().getTypeAllocSize(struct_type);
         return builder.CreateCall(malloc_func, {builder.getInt64(struct_size)}, "struct");
     }
-    void generate_builtins() {
+    void generate_builtins(std::unordered_map<std::string, int64_t> builtin_ids) {
         // moo.not.
         auto not_type = llvm::FunctionType::get(
             builder.getInt1Ty(), {builder.getPtrTy(0), builder.getInt1Ty()}, false
@@ -99,7 +99,7 @@ class Code {
         );
         builder.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", not_func));
         builder.CreateRet(builder.CreateNot(not_func->getArg(1), "t"));
-        scope->add("moo.not", make_closure(not_func));
+        scope->add_symbol(builtin_ids.at("moo.not"), make_closure(not_func));
 
         // print_int.
         llvm::FunctionCallee printf_func = module.getOrInsertFunction(
@@ -115,32 +115,65 @@ class Code {
         llvm::Value* int_fmt = builder.CreateGlobalString("%d\n", "int_fmt");
         builder.CreateCall(printf_func, {int_fmt, print_int_func->getArg(1)}, "t");
         builder.CreateRet(builder.getFalse());
-        scope->add("print_int", make_closure(print_int_func));
+        scope->add_symbol(builtin_ids.at("print_int"), make_closure(print_int_func));
 
-        generate_binary_builtin("moo.add", builder.getInt32Ty(),
-                                [&](auto x, auto y) { return builder.CreateAdd(x, y, "t"); });
-        generate_binary_builtin("moo.sub", builder.getInt32Ty(),
-                                [&](auto x, auto y) { return builder.CreateSub(x, y, "t"); });
-        generate_binary_builtin("moo.mul", builder.getInt32Ty(),
-                                [&](auto x, auto y) { return builder.CreateMul(x, y, "t"); });
-        generate_binary_builtin("moo.div", builder.getInt32Ty(),
-                                [&](auto x, auto y) { return builder.CreateSDiv(x, y, "t"); });
+        generate_binary_builtin(
+            "moo.add", builder.getInt32Ty(),
+            [&](auto x, auto y) { return builder.CreateAdd(x, y, "t"); },
+            builtin_ids
+        );
+        generate_binary_builtin(
+            "moo.sub", builder.getInt32Ty(),
+            [&](auto x, auto y) { return builder.CreateSub(x, y, "t"); },
+            builtin_ids
+        );
+        generate_binary_builtin(
+            "moo.mul", builder.getInt32Ty(),
+            [&](auto x, auto y) { return builder.CreateMul(x, y, "t"); },
+            builtin_ids
+        );
+        generate_binary_builtin(
+            "moo.div", builder.getInt32Ty(),
+            [&](auto x, auto y) { return builder.CreateSDiv(x, y, "t"); },
+            builtin_ids
+        );
 
-        generate_binary_builtin("moo.eq", builder.getInt1Ty(),
-                                [&](auto x, auto y) { return builder.CreateICmpEQ(x, y, "t"); });
-        generate_binary_builtin("moo.neq", builder.getInt1Ty(),
-                                [&](auto x, auto y) { return builder.CreateICmpNE(x, y, "t"); });
+        generate_binary_builtin(
+            "moo.eq", builder.getInt1Ty(),
+            [&](auto x, auto y) { return builder.CreateICmpEQ(x, y, "t"); },
+            builtin_ids
+        );
+        generate_binary_builtin(
+            "moo.neq", builder.getInt1Ty(),
+            [&](auto x, auto y) { return builder.CreateICmpNE(x, y, "t"); },
+            builtin_ids
+        );
 
-        generate_binary_builtin("moo.lt", builder.getInt1Ty(),
-                                [&](auto x, auto y) { return builder.CreateICmpSLT(x, y, "t"); });
-        generate_binary_builtin("moo.lte", builder.getInt1Ty(),
-                                [&](auto x, auto y) { return builder.CreateICmpSLE(x, y, "t"); });
-        generate_binary_builtin("moo.gt", builder.getInt1Ty(),
-                                [&](auto x, auto y) { return builder.CreateICmpSGT(x, y, "t"); });
-        generate_binary_builtin("moo.gte", builder.getInt1Ty(),
-                                [&](auto x, auto y) { return builder.CreateICmpSGE(x, y, "t"); });
+        generate_binary_builtin(
+            "moo.lt", builder.getInt1Ty(),
+            [&](auto x, auto y) { return builder.CreateICmpSLT(x, y, "t"); },
+            builtin_ids
+        );
+        generate_binary_builtin(
+            "moo.lte", builder.getInt1Ty(),
+            [&](auto x, auto y) { return builder.CreateICmpSLE(x, y, "t"); },
+            builtin_ids
+        );
+        generate_binary_builtin(
+            "moo.gt", builder.getInt1Ty(),
+            [&](auto x, auto y) { return builder.CreateICmpSGT(x, y, "t"); },
+            builtin_ids
+        );
+        generate_binary_builtin(
+            "moo.gte", builder.getInt1Ty(),
+            [&](auto x, auto y) { return builder.CreateICmpSGE(x, y, "t"); },
+            builtin_ids
+        );
     }
-    void generate_binary_builtin(const std::string& name, llvm::Type* ret_type, auto op) {
+    void generate_binary_builtin(
+        const std::string& name, llvm::Type* ret_type, auto op,
+        std::unordered_map<std::string, int64_t> builtin_ids
+    ) {
         auto inner_type = llvm::FunctionType::get(
             ret_type, {builder.getPtrTy(0), builder.getInt32Ty()}, false
         );
@@ -162,20 +195,20 @@ class Code {
         auto env = generate_malloc(llvm::StructType::get(context, {builder.getInt32Ty()}, false));
         builder.CreateStore(outer_func->getArg(1), env);
         builder.CreateRet(make_closure(inner_func, env));
-        scope->add(name, make_closure(outer_func));
+        scope->add_symbol(builtin_ids.at(name), make_closure(outer_func));
     }
 };
 }; // namespace IR
 
 inline llvm::StructType* SEM::Captures::get_env_type(IR::Code& code) {
     std::vector<llvm::Type*> capture_types;
-    for (const auto& name : names) {
-        capture_types.emplace_back(get_symbol_llvm_value(code.scope->get(name))->getType());
+    for (const auto& id : ids) {
+        capture_types.emplace_back(get_symbol_llvm_value(code.scope->get_symbol(id))->getType());
     }
     return llvm::StructType::get(code.context, capture_types);
 }
 inline llvm::Value* SEM::Captures::to_env(IR::Code& code) {
-    if (names.empty()) {
+    if (ids.empty()) {
         return llvm::ConstantPointerNull::get(llvm::PointerType::get(code.context, 0));
     }
 
@@ -183,9 +216,9 @@ inline llvm::Value* SEM::Captures::to_env(IR::Code& code) {
     auto env = code.generate_malloc(env_type);
 
     int i = 0;
-    for (const auto& name : names) {
+    for (const auto& id : ids) {
         llvm::Value* ptr = code.builder.CreateStructGEP(env_type, env, i++, "env_arg");
-        auto* value = get_symbol_llvm_value(code.scope->get(name));
+        auto* value = get_symbol_llvm_value(code.scope->get_symbol(id));
         code.builder.CreateStore(value, ptr);
     }
     return env;
@@ -193,18 +226,18 @@ inline llvm::Value* SEM::Captures::to_env(IR::Code& code) {
 inline void SEM::Captures::unpack_env(llvm::Value* env, IR::Code& code) {
     llvm::StructType* env_type = get_env_type(code);
     int i = 0;
-    for (const auto& name : names) {
+    for (const auto& id : ids) {
         llvm::Value* ptr = code.builder.CreateStructGEP(env_type, env, i);
-        llvm::Value* value = code.builder.CreateLoad(env_type->getElementType(i++), ptr, name);
+        llvm::Value* value = code.builder.CreateLoad(env_type->getElementType(i++), ptr, id);
 
-        auto symbol = code.scope->get(name);
+        auto symbol = code.scope->get_symbol(id);
         if (std::holds_alternative<llvm::Value*>(symbol)) {
-            code.scope->add(name, value);
+            code.scope->add_symbol(id, value);
             continue;
         }
         auto named_func = std::get<IR::NamedFunc>(symbol);
         named_func.env = value;
-        code.scope->add(name, named_func);
+        code.scope->add_symbol(id, named_func);
     }
 }
 #endif

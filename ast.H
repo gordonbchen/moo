@@ -77,17 +77,19 @@ class Unit : public Expr {
 };
 
 class Identifier : public Expr {
-  public:
     std::string name;
+    int64_t binding_id = -1;
+  public:
     Identifier(char* _name) : name(_name) { free(_name); }
     Identifier(const char* _name) : name(_name) {}
     std::ostream& print(std::ostream& os) const override {
         return os << "Id(" << name << ")";
     }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        SEM::TypeSchemePtr scheme = env.get(name, true, true);
+        auto [id, scheme] = env.get_name(name, true, true);
+        binding_id = id;
         if (scheme == nullptr) {
-            throw std::runtime_error(std::format("Identifier {} is undefined.", name));
+            throw std::runtime_error(std::format("'{}' is undefined.", name));
         }
         inferred_type = scheme->instantiate();
         return std::pair(inferred_type, std::make_shared<SEM::Substit>());
@@ -292,6 +294,7 @@ class UnitParam : public Param {
 class Func : public Expr {
     std::shared_ptr<Param> param;
     std::shared_ptr<Expr> body;
+    int64_t named_param_binding_id = -1;
     std::unordered_map<std::string, llvm::Function*> specialized;
   public:
     SEM::Captures captures;
@@ -304,7 +307,9 @@ class Func : public Expr {
         auto [param_type, _] = param->infer_type(env);
         auto named_param = std::dynamic_pointer_cast<NamedParam>(param);
         if (named_param != nullptr) {
-            env.add(named_param->name, std::make_shared<SEM::TypeScheme>(param_type));
+            named_param_binding_id = env.add_name(
+                named_param->name, std::make_shared<SEM::TypeScheme>(param_type), -1
+            );
         }
 
         auto [body_type, s1] = body->infer_type(env);
@@ -322,16 +327,17 @@ class Func : public Expr {
     }
     llvm::Value* codegen(IR::Code& code) override {
         auto type = std::dynamic_pointer_cast<SEM::FuncType>(code.resolve_type(inferred_type));
-        llvm::Function* func = get_specialized(code, type, code.scope, "moo.lambda");
+        llvm::Function* func = get_specialized(code, type, code.scope, "moo.lambda", -1);
         llvm::Value* env = captures.to_env(code);
         return code.make_closure(func, env);
     }
     llvm::Function* get_specialized(
-        IR::Code& code, SEM::FuncTypePtr type, IR::ScopePtr decl_scope, const std::string& name
+        IR::Code& code, SEM::FuncTypePtr type, IR::ScopePtr decl_scope,
+        const std::string& name, int64_t binding_id
     ) {
         // Get cached specialization if exists.
         std::ostringstream oss;
-        oss << *type << ':' << decl_scope->id;
+        oss << *type << ':' << decl_scope->scope_id;
         std::string cache_key = oss.str();
         auto it = specialized.find(cache_key);
         if (it != specialized.end()) { return it->second; }
@@ -342,7 +348,7 @@ class Func : public Expr {
         code.substit = std::make_shared<SEM::Substit>(*old_substit)->compose(substit);
 
         // Declare func.
-        std::string spec_name = std::format("{}.{}", name, cache_key);
+        std::string spec_name = std::format("{}.{}.{}", name, binding_id, cache_key);
         llvm::Function* func = llvm::Function::Create(
             type->llvm_signature(code.context), llvm::Function::ExternalLinkage,
             spec_name, code.module
@@ -358,13 +364,15 @@ class Func : public Expr {
         code.builder.SetInsertPoint(block);
 
         code.new_scope();
-        code.scope->add(name, code.make_closure(func, func->getArg(0)));
+        if (binding_id != -1) {
+            code.scope->add_symbol(binding_id, code.make_closure(func, func->getArg(0)));
+        }
         captures.unpack_env(func->getArg(0), code);
 
         code.new_scope();
         auto named_param = std::dynamic_pointer_cast<NamedParam>(param);
         if (named_param != nullptr) {
-            code.scope->add(named_param->name, func->getArg(1));
+            code.scope->add_symbol(named_param_binding_id, func->getArg(1));
         }
 
         llvm::Value* body_val = body->codegen(code);
@@ -383,7 +391,7 @@ static Expr* desugar_func(std::vector<Param*>* params, Expr* body) {
     return body;
 }
 inline llvm::Value* Identifier::codegen(IR::Code& code) {
-    IR::Symbol symbol = code.scope->get(name);
+    IR::Symbol symbol = code.scope->get_symbol(binding_id);
     if (std::holds_alternative<llvm::Value*>(symbol)) {
         return std::get<llvm::Value*>(symbol);
     }
@@ -391,7 +399,7 @@ inline llvm::Value* Identifier::codegen(IR::Code& code) {
     IR::NamedFunc named_func = std::get<IR::NamedFunc>(symbol);
     auto func_type = std::dynamic_pointer_cast<SEM::FuncType>(code.resolve_type(inferred_type));
     auto func = named_func.func->get_specialized(
-        code, func_type, named_func.decl_scope.lock(), name
+        code, func_type, named_func.decl_scope.lock(), name, binding_id
     );
     return code.make_closure(func, named_func.env);
 };
@@ -447,6 +455,7 @@ class Binding : public Stmt {
     std::string name;
     std::shared_ptr<Type> opt_type;
     std::shared_ptr<Expr> expr;
+    int64_t binding_id = -1;
   public:
     Binding(char* _name, Type* _opt_type, Expr* _expr)
         : name(_name), opt_type(_opt_type), expr(_expr) { free(_name); }
@@ -456,17 +465,18 @@ class Binding : public Stmt {
         return os << " = " << *expr << ";\n";
     }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        if (env.get(name, false, false) != nullptr) {
+        if (env.get_name(name, false, false).second != nullptr) {
             throw std::runtime_error(std::format("'{}' is already defined in this scope", name));
         }
 
         SEM::TypePtr annot_type = (opt_type == nullptr) ?
             SEM::VarType::create() : opt_type->infer_type(env).first;
 
+        binding_id = -1;
         auto func = std::dynamic_pointer_cast<Func>(expr);
         if (func != nullptr) {
             env.new_scope();
-            env.add(name, std::make_shared<SEM::TypeScheme>(annot_type));
+            binding_id = env.add_name(name, std::make_shared<SEM::TypeScheme>(annot_type), -1);
         }
         auto [expr_type, s1] = expr->infer_type(env);
         if (func != nullptr) { env.pop_scope(); }
@@ -478,7 +488,7 @@ class Binding : public Stmt {
         env.substitute(s1);
 
         SEM::TypeSchemePtr scheme = expr_type->generalize(env);
-        env.add(name, scheme);
+        binding_id = env.add_name(name, scheme, binding_id);
         inferred_type = std::make_shared<SEM::UnitType>();
         return std::pair(inferred_type, s1);
     }
@@ -489,24 +499,27 @@ class Binding : public Stmt {
     llvm::Value* codegen(IR::Code& code) override {
         auto func = std::dynamic_pointer_cast<Func>(expr);
         if (func != nullptr) {
-            func->captures.names.erase(name);
-            code.scope->add(name, IR::NamedFunc{func, func->captures.to_env(code), code.scope});
+            func->captures.ids.erase(binding_id);
+            code.scope->add_symbol(
+                binding_id, IR::NamedFunc{func, func->captures.to_env(code), code.scope}
+            );
             return nullptr;
         }
         llvm::Value* value = expr->codegen(code);
-        code.scope->add(name, value);
+        code.scope->add_symbol(binding_id, value);
         return nullptr;
     };
 };
 
 class Program : public Node {
     std::shared_ptr<Expr> expr;
+    std::unordered_map<std::string, int64_t> builtin_ids;
   public:
     Program(Expr* _expr) : expr(_expr) {}
     std::ostream& print(std::ostream& os) const override { return os << *expr; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
         env.new_scope();
-        env.add_builtin_functions();
+        builtin_ids = env.add_builtins();
         auto [type, s1] = expr->infer_type(env);
         env.pop_scope();
 
@@ -520,7 +533,7 @@ class Program : public Node {
     }
     void substitute_hook(SEM::SubstitPtr substit) override { expr->substitute(substit); }
     llvm::Value* codegen(IR::Code& code) override {
-        code.generate_builtins();
+        code.generate_builtins(builtin_ids);
         llvm::FunctionType* main_type = llvm::FunctionType::get(code.builder.getInt32Ty(), false);
         llvm::Function* main = llvm::Function::Create(
             main_type, llvm::Function::ExternalLinkage, "main", code.module
