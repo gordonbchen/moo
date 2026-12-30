@@ -89,7 +89,7 @@ class Code {
         uint64_t struct_size = module.getDataLayout().getTypeAllocSize(struct_type);
         return builder.CreateCall(malloc_func, {builder.getInt64(struct_size)}, "struct");
     }
-    void generate_builtins(std::unordered_map<std::string, SEM::BindingId> builtin_ids) {
+    void generate_builtins(const std::unordered_map<std::string, SEM::BindingId>& builtin_ids) {
         // moo.not.
         auto not_type = llvm::FunctionType::get(
             builder.getInt1Ty(), {builder.getPtrTy(0), builder.getInt1Ty()}, false
@@ -172,7 +172,7 @@ class Code {
     }
     void generate_binary_builtin(
         const std::string& name, llvm::Type* ret_type, auto op,
-        std::unordered_map<std::string, SEM::BindingId> builtin_ids
+        const std::unordered_map<std::string, SEM::BindingId>& builtin_ids
     ) {
         auto inner_type = llvm::FunctionType::get(
             ret_type, {builder.getPtrTy(0), builder.getInt32Ty()}, false
