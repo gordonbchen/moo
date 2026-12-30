@@ -78,7 +78,7 @@ class Unit : public Expr {
 
 class Identifier : public Expr {
     std::string name;
-    int64_t binding_id = -1;
+    SEM::BindingId binding_id = -1;
   public:
     Identifier(char* _name) : name(_name) { free(_name); }
     Identifier(const char* _name) : name(_name) {}
@@ -294,7 +294,7 @@ class UnitParam : public Param {
 class Func : public Expr {
     std::shared_ptr<Param> param;
     std::shared_ptr<Expr> body;
-    int64_t named_param_binding_id = -1;
+    SEM::BindingId named_param_binding_id = -1;
     std::unordered_map<std::string, llvm::Function*> specialized;
   public:
     SEM::Captures captures;
@@ -333,7 +333,7 @@ class Func : public Expr {
     }
     llvm::Function* get_specialized(
         IR::Code& code, SEM::FuncTypePtr type, IR::ScopePtr decl_scope,
-        const std::string& name, int64_t binding_id
+        const std::string& name, SEM::BindingId binding_id
     ) {
         // Get cached specialization if exists.
         std::ostringstream oss;
@@ -455,7 +455,7 @@ class Binding : public Stmt {
     std::string name;
     std::shared_ptr<Type> opt_type;
     std::shared_ptr<Expr> expr;
-    int64_t binding_id = -1;
+    SEM::BindingId binding_id = -1;
   public:
     Binding(char* _name, Type* _opt_type, Expr* _expr)
         : name(_name), opt_type(_opt_type), expr(_expr) { free(_name); }
@@ -513,7 +513,7 @@ class Binding : public Stmt {
 
 class Program : public Node {
     std::shared_ptr<Expr> expr;
-    std::unordered_map<std::string, int64_t> builtin_ids;
+    std::unordered_map<std::string, SEM::BindingId> builtin_ids;
   public:
     Program(Expr* _expr) : expr(_expr) {}
     std::ostream& print(std::ostream& os) const override { return os << *expr; }

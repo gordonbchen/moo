@@ -22,6 +22,8 @@ class Code;
 }
 
 namespace SEM {
+using BindingId = std::int64_t;
+
 class Type;
 using TypePtr = std::shared_ptr<Type>;
 class VarType;
@@ -228,28 +230,28 @@ class TypeScheme {
 };
 
 struct Captures {
-    std::unordered_set<uint64_t> ids;
+    std::unordered_set<BindingId> ids;
     llvm::StructType* get_env_type(IR::Code& code);
     llvm::Value* to_env(IR::Code& code);
     void unpack_env(llvm::Value* env, IR::Code& code);
 };
 
 class Scope {
-    inline static int64_t next_id = 0;
-    std::unordered_map<std::string, int64_t> names_to_ids;
-    std::unordered_map<int64_t, TypeSchemePtr> ids_to_schemes;
+    inline static BindingId next_id = 0;
+    std::unordered_map<std::string, BindingId> names_to_ids;
+    std::unordered_map<BindingId, TypeSchemePtr> ids_to_schemes;
   public:
     Captures* captures;
     Scope(Captures* _captures = nullptr) : captures(_captures) {}
-    std::pair<int64_t, TypeSchemePtr> get_name(const std::string &name) const {
+    std::pair<BindingId, TypeSchemePtr> get_name(const std::string &name) const {
         auto it = names_to_ids.find(name);
         if (it == names_to_ids.end()){
             return {-1, nullptr};
         }
-        int64_t id = it->second;
+        BindingId id = it->second;
         return {id, ids_to_schemes.at(id)};
     }
-    int64_t add_name(const std::string& name, TypeSchemePtr scheme, int64_t id) {
+    BindingId add_name(const std::string& name, TypeSchemePtr scheme, BindingId id) {
         if (get_name(name).second != nullptr) {
             throw std::runtime_error(std::format("'{}' is already defined in scope.", name));
         }
@@ -270,7 +272,7 @@ class Scope {
         }
         return fv;
     }
-    void add_builtins(std::unordered_map<std::string, int64_t>& builtin_ids) {
+    void add_builtins(std::unordered_map<std::string, BindingId>& builtin_ids) {
         const std::array<std::string, 4> arith_ops = {"moo.add", "moo.sub", "moo.mul", "moo.div"};
         for (const std::string& op : arith_ops) {
             auto type = std::make_shared<SEM::FuncType>(
@@ -315,14 +317,14 @@ class Scope {
 
 class Env {
     std::vector<ScopePtr> scopes;
-    std::unordered_set<int64_t> builtin_ids_set;
+    std::unordered_set<BindingId> builtin_ids_set;
   public:
     Env() {}
     void pop_scope() { scopes.pop_back(); }
     void new_scope(Captures* captures = nullptr) {
         scopes.emplace_back(std::make_shared<Scope>(captures));
     }
-    std::pair<int64_t, TypeSchemePtr> get_name(const std::string& name, bool rec, bool capture) {
+    std::pair<BindingId, TypeSchemePtr> get_name(const std::string& name, bool rec, bool capture) {
         if (!rec) { return scopes.back()->get_name(name); }
 
         for (const ScopePtr scope : std::views::reverse(scopes)) {
@@ -339,7 +341,7 @@ class Env {
         }
         return {-1, nullptr};
     }
-    int64_t add_name(const std::string& name, TypeSchemePtr scheme, int64_t id) {
+    BindingId add_name(const std::string& name, TypeSchemePtr scheme, BindingId id) {
         return scopes.back()->add_name(name, scheme, id);
     }
     void substitute(SubstitPtr substit) {
@@ -354,13 +356,13 @@ class Env {
         }
         return fv;
     }
-    void add_builtins(std::unordered_map<std::string, int64_t>& builtin_ids) {
+    void add_builtins(std::unordered_map<std::string, BindingId>& builtin_ids) {
         if (scopes.size() != 1) {
             throw std::runtime_error(std::format("Only add builtins to global scope."));
         }
         scopes[0]->add_builtins(builtin_ids);
         auto values = std::views::values(builtin_ids);
-        builtin_ids_set = std::unordered_set<int64_t>{values.begin(), values.end()};
+        builtin_ids_set = std::unordered_set<BindingId>{values.begin(), values.end()};
     }
 };
 

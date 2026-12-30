@@ -39,19 +39,19 @@ inline llvm::Value* get_symbol_llvm_value(Symbol symbol) {
 
 class Scope : public std::enable_shared_from_this<Scope> {
     inline static uint64_t next_scope_id = 0;
-    std::unordered_map<int64_t, Symbol> ids_to_symbols;
+    std::unordered_map<SEM::BindingId, Symbol> ids_to_symbols;
   public:
     uint64_t scope_id;
     ScopePtr prev;
     Scope(ScopePtr _prev) : scope_id(next_scope_id++), prev(_prev) {}
-    Symbol get_symbol(int64_t id) {
+    Symbol get_symbol(SEM::BindingId id) {
         auto it = ids_to_symbols.find(id);
         if (it != ids_to_symbols.end()) { return it->second; }
 
         if (prev != nullptr) { return prev->get_symbol(id); }
         throw std::runtime_error(std::format("Symbol '{}' is undefined.", id));
     }
-    void add_symbol(int64_t id, Symbol value) {
+    void add_symbol(SEM::BindingId id, Symbol value) {
         bool inserted = ids_to_symbols.emplace(id, value).second;
         if (!inserted) {
             throw std::runtime_error(std::format("'{}' is already defined in this scope", id));
@@ -89,7 +89,7 @@ class Code {
         uint64_t struct_size = module.getDataLayout().getTypeAllocSize(struct_type);
         return builder.CreateCall(malloc_func, {builder.getInt64(struct_size)}, "struct");
     }
-    void generate_builtins(std::unordered_map<std::string, int64_t> builtin_ids) {
+    void generate_builtins(std::unordered_map<std::string, SEM::BindingId> builtin_ids) {
         // moo.not.
         auto not_type = llvm::FunctionType::get(
             builder.getInt1Ty(), {builder.getPtrTy(0), builder.getInt1Ty()}, false
@@ -172,7 +172,7 @@ class Code {
     }
     void generate_binary_builtin(
         const std::string& name, llvm::Type* ret_type, auto op,
-        std::unordered_map<std::string, int64_t> builtin_ids
+        std::unordered_map<std::string, SEM::BindingId> builtin_ids
     ) {
         auto inner_type = llvm::FunctionType::get(
             ret_type, {builder.getPtrTy(0), builder.getInt32Ty()}, false
