@@ -270,8 +270,7 @@ class Scope {
         }
         return fv;
     }
-    std::unordered_map<std::string, int64_t> add_builtins() {
-        std::unordered_map<std::string, int64_t> builtin_ids;
+    void add_builtins(std::unordered_map<std::string, int64_t>& builtin_ids) {
         const std::array<std::string, 4> arith_ops = {"moo.add", "moo.sub", "moo.mul", "moo.div"};
         for (const std::string& op : arith_ops) {
             auto type = std::make_shared<SEM::FuncType>(
@@ -311,17 +310,12 @@ class Scope {
         builtin_ids.emplace(
             "print_int", add_name("print_int", std::make_shared<TypeScheme>(print_int_type), -1)
         );
-        return builtin_ids;
     }
 };
 
-const std::unordered_set<std::string> builtin_names {
-    "moo.add", "moo.sub", "moo.mul", "moo.div",
-    "moo.eq", "moo.neq", "moo.lt", "moo.gt", "moo.lte", "moo.gte",
-    "moo.not", "print_int"
-};
 class Env {
     std::vector<ScopePtr> scopes;
+    std::unordered_set<int64_t> builtin_ids_set;
   public:
     Env() {}
     void pop_scope() { scopes.pop_back(); }
@@ -334,7 +328,7 @@ class Env {
         for (const ScopePtr scope : std::views::reverse(scopes)) {
             auto [id, scheme] = scope->get_name(name);
             if (scheme != nullptr) {
-                if (capture && !builtin_names.contains(name)) {
+                if (capture && !builtin_ids_set.contains(id)) {
                     for (const ScopePtr scopej : std::views::reverse(scopes)) {
                         if (scope == scopej) { break; }
                         if (scopej->captures != nullptr) { scopej->captures->ids.emplace(id);  }
@@ -360,11 +354,13 @@ class Env {
         }
         return fv;
     }
-    std::unordered_map<std::string, int64_t> add_builtins() {
+    void add_builtins(std::unordered_map<std::string, int64_t>& builtin_ids) {
         if (scopes.size() != 1) {
             throw std::runtime_error(std::format("Only add builtins to global scope."));
         }
-        return scopes[0]->add_builtins();
+        scopes[0]->add_builtins(builtin_ids);
+        auto values = std::views::values(builtin_ids);
+        builtin_ids_set = std::unordered_set<int64_t>{values.begin(), values.end()};
     }
 };
 

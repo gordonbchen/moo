@@ -519,7 +519,7 @@ class Program : public Node {
     std::ostream& print(std::ostream& os) const override { return os << *expr; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
         env.new_scope();
-        builtin_ids = env.add_builtins();
+        env.add_builtins(builtin_ids);
         auto [type, s1] = expr->infer_type(env);
         env.pop_scope();
 
