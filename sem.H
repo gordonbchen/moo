@@ -6,6 +6,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <cstdint>
+#include <utility>
 #include <format>
 #include <sstream>
 #include <string>
@@ -238,36 +239,30 @@ struct Captures {
 
 class Scope {
     inline static BindingId next_id = 0;
-    std::unordered_map<std::string, BindingId> names_to_ids;
-    std::unordered_map<BindingId, TypeSchemePtr> ids_to_schemes;
+    std::unordered_map<std::string, std::pair<BindingId, TypeSchemePtr>> bindings;
   public:
     Captures* captures;
     Scope(Captures* _captures = nullptr) : captures(_captures) {}
     std::pair<BindingId, TypeSchemePtr> get_name(const std::string &name) const {
-        auto it = names_to_ids.find(name);
-        if (it == names_to_ids.end()){
-            return {-1, nullptr};
-        }
-        BindingId id = it->second;
-        return {id, ids_to_schemes.at(id)};
+        auto it = bindings.find(name);
+        if (it == bindings.end()) { return {-1, nullptr}; }
+        return it->second;
     }
     BindingId add_name(const std::string& name, TypeSchemePtr scheme, BindingId id) {
-        if (get_name(name).second != nullptr) {
+        if (id == -1) { id = next_id++; }
+        if (!bindings.try_emplace(name, id, std::move(scheme)).second) {
             throw std::runtime_error(std::format("'{}' is already defined in scope.", name));
         }
-        if (id == -1) { id = next_id++; }
-        names_to_ids.insert_or_assign(name, id);
-        ids_to_schemes.insert_or_assign(id, scheme);
         return id;
     }
     void substitute(SubstitPtr substit) {
-        for (auto& [_, scheme] : ids_to_schemes) {
+        for (const auto& [_, scheme] : std::views::values(bindings)) {
             scheme->substitute(substit);
         }
     }
     std::unordered_set<uint64_t> free_vars() const {
         std::unordered_set<uint64_t> fv;
-        for (auto& [_, scheme] : ids_to_schemes) {
+        for (const auto& [_, scheme] : std::views::values(bindings)) {
             fv.merge(scheme->free_vars());
         }
         return fv;
