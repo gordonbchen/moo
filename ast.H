@@ -196,7 +196,7 @@ class IfTE : public Expr {
 
         code.builder.SetInsertPoint(merge_block);
         llvm::Type* type = code.resolve_type(inferred_type)->llvm_type(code.context);
-        llvm::PHINode* phi = code.builder.CreatePHI(type, 2, "t");
+        llvm::PHINode* phi = code.builder.CreatePHI(type, 2, "merged");
         phi->addIncoming(then_value, last_then_block);
         phi->addIncoming(else_value, last_else_block);
         return phi;
