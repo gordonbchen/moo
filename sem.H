@@ -14,9 +14,8 @@
 #include <vector>
 #include <ranges>
 #include <iostream>
-#include "llvm/IR/Type.h"
 #include "llvm/IR/DerivedTypes.h"
-#include "llvm/IR/LLVMContext.h"
+
 
 namespace IR {
 class Code;
@@ -51,7 +50,6 @@ class Type : public std::enable_shared_from_this<Type> {
     virtual bool occurs(uint64_t id) { return false; };
     virtual std::unordered_set<uint64_t> free_vars() { return {}; }
     TypeSchemePtr generalize(Env& env);
-    virtual llvm::Type* llvm_type(llvm::LLVMContext& conext) = 0;
 };
 class Substit : public std::enable_shared_from_this<Substit> {
   public:
@@ -82,9 +80,6 @@ class IntType : public Type {
         }
         return std::make_shared<Substit>();
     }
-    llvm::Type* llvm_type(llvm::LLVMContext& context) override {
-        return llvm::Type::getInt32Ty(context);
-    }
 };
 class BoolType : public Type {
     std::ostream& print(std::ostream& os) const override { return os << "BoolType"; }
@@ -99,9 +94,6 @@ class BoolType : public Type {
         }
         return std::make_shared<Substit>();
     }
-    llvm::Type* llvm_type(llvm::LLVMContext& context) override {
-        return llvm::Type::getInt1Ty(context);
-    }
 };
 class UnitType : public Type {
     std::ostream& print(std::ostream& os) const override { return os << "UnitType"; }
@@ -115,9 +107,6 @@ class UnitType : public Type {
             throw std::runtime_error(oss.str());
         }
         return std::make_shared<Substit>();
-    }
-    llvm::Type* llvm_type(llvm::LLVMContext& context) override {
-        return llvm::Type::getInt1Ty(context);
     }
 };
 class VarType : public Type {
@@ -149,9 +138,6 @@ class VarType : public Type {
     }
     bool occurs(uint64_t id) override { return this->id == id; }
     std::unordered_set<uint64_t> free_vars() override { return {id}; }
-    llvm::Type* llvm_type(llvm::LLVMContext& context) override {
-        throw std::runtime_error("Unresolved variable type has no llvm type.");
-    }
 };
 class FuncType : public Type {
   public:
@@ -189,16 +175,6 @@ class FuncType : public Type {
         fv1.merge(return_type->free_vars());
         return fv1;
     }
-    llvm::Type* llvm_type(llvm::LLVMContext& context) override {
-        auto ptr = llvm::PointerType::get(context, 0);
-        return llvm::StructType::get(context, {ptr, ptr});
-    }
-    llvm::FunctionType* llvm_signature(llvm::LLVMContext& context) {
-        return llvm::FunctionType::get(
-            return_type->llvm_type(context),
-            {llvm::PointerType::get(context, 0), arg_type->llvm_type(context)}, false
-        );
-    }
 };
 
 class TypeScheme {
@@ -232,7 +208,6 @@ class TypeScheme {
 
 struct Captures {
     std::unordered_set<BindingId> ids;
-    llvm::StructType* get_env_type(IR::Code& code);
     llvm::Value* to_env(IR::Code& code);
     void unpack_env(llvm::Value* env, IR::Code& code);
 };

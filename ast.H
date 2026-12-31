@@ -5,9 +5,7 @@
 #include <memory>
 #include <ostream>
 #include <format>
-#include <sstream>
 #include <string>
-#include <vector>
 #include <utility>
 #include <ranges>
 #include <iostream>
@@ -16,23 +14,12 @@
 
 
 namespace AST {
-class Node : public std::enable_shared_from_this<Node> {
+class Node {
   public:
-    SEM::TypePtr inferred_type;
     virtual ~Node() = default;
     virtual std::ostream& print(std::ostream& os) const = 0;
     friend std::ostream& operator<<(std::ostream& os, const Node& node) { return node.print(os); }
     virtual std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) = 0;
-    void substitute(SEM::SubstitPtr substit) {
-        if (inferred_type == nullptr) {
-            std::ostringstream oss;
-            oss << "No inferred type on node: " << this;
-            throw std::runtime_error(oss.str());
-        }
-        inferred_type = inferred_type->substitute(substit);
-        substitute_hook(substit);
-    }
-    virtual void substitute_hook(SEM::SubstitPtr substit) {}
     virtual llvm::Value* codegen(IR::Code& code) { return nullptr; };
 };
 
@@ -44,11 +31,10 @@ class Int : public Expr {
     Int(int _value) : value(_value) {}
     std::ostream& print(std::ostream& os) const override { return os << value; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        inferred_type = std::make_shared<SEM::IntType>();
-        return std::pair(inferred_type, std::make_shared<SEM::Substit>());
+        return std::pair(std::make_shared<SEM::IntType>(), std::make_shared<SEM::Substit>());
     }
     llvm::Value* codegen(IR::Code& code) override {
-        return llvm::ConstantInt::get(code.builder.getInt32Ty(), value, true);
+        return code.wrap_value(llvm::ConstantInt::get(code.builder.getInt32Ty(), value, true));
     };
 };
 class Bool : public Expr {
@@ -59,21 +45,21 @@ class Bool : public Expr {
         return os << (value ? "true" : "false");
     }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        inferred_type = std::make_shared<SEM::BoolType>();
-        return std::pair(inferred_type, std::make_shared<SEM::Substit>());
+        return std::pair(std::make_shared<SEM::BoolType>(), std::make_shared<SEM::Substit>());
     }
     llvm::Value* codegen(IR::Code& code) override {
-        return llvm::ConstantInt::getBool(code.context, value);
+        return code.wrap_value(llvm::ConstantInt::getBool(code.context, value));
     };
 };
 class Unit : public Expr {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "()"; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        inferred_type = std::make_shared<SEM::UnitType>();
-        return std::pair(inferred_type, std::make_shared<SEM::Substit>());
+        return std::pair(std::make_shared<SEM::UnitType>(), std::make_shared<SEM::Substit>());
     }
-    llvm::Value* codegen(IR::Code& code) override { return code.builder.getFalse(); };
+    llvm::Value* codegen(IR::Code& code) override {
+        return code.wrap_value(code.builder.getFalse());
+    };
 };
 
 class Identifier : public Expr {
@@ -91,10 +77,9 @@ class Identifier : public Expr {
         if (scheme == nullptr) {
             throw std::runtime_error(std::format("'{}' is undefined.", name));
         }
-        inferred_type = scheme->instantiate();
-        return std::pair(inferred_type, std::make_shared<SEM::Substit>());
+        return std::pair(scheme->instantiate(), std::make_shared<SEM::Substit>());
     }
-    llvm::Value* codegen(IR::Code& code) override;
+    llvm::Value* codegen(IR::Code& code) override { return code.scope->get_value(binding_id); }
 };
 
 class Apply : public Expr {
@@ -118,20 +103,15 @@ class Apply : public Expr {
             std::make_shared<SEM::FuncType>(arg_type, return_type)
         );
         return_type = return_type->substitute(s3);
-        inferred_type = return_type;
         return std::pair(return_type, s1->compose(s2)->compose(s3));
     }
-    void substitute_hook(SEM::SubstitPtr substit) override {
-        func->substitute(substit);
-        arg->substitute(substit);
-    }
     llvm::Value* codegen(IR::Code& code) override {
-        auto sig = std::dynamic_pointer_cast<SEM::FuncType>(code.resolve_type(func->inferred_type))
-            ->llvm_signature(code.context);
-        llvm::Value* closure = func->codegen(code);
-        llvm::Value* env = code.builder.CreateExtractValue(closure, 0);
-        llvm::Value* llvm_func = code.builder.CreateExtractValue(closure, 1);
-        return code.builder.CreateCall(sig, llvm_func, {env, arg->codegen(code)});
+        auto closure_ptr = func->codegen(code);
+        auto closure = code.builder.CreateLoad(code.types.closure, closure_ptr);
+        auto env = code.builder.CreateExtractValue(closure, 0);
+        auto llvm_func = code.builder.CreateExtractValue(closure, 1);
+        auto arg_value = arg->codegen(code);
+        return code.builder.CreateCall(code.types.func, llvm_func, {env, arg_value});
     };
 };
 
@@ -167,13 +147,7 @@ class IfTE : public Expr {
         SEM::SubstitPtr s5 = then_type->substitute(s4)->unify(else_type);
         env.substitute(s5);
         else_type = else_type->substitute(s5);
-        inferred_type = else_type;
         return std::pair(else_type, s1->compose(s3)->compose(s4)->compose(s5));
-    }
-    void substitute_hook(SEM::SubstitPtr substit) override {
-        cond->substitute(substit);
-        then->substitute(substit);
-        else_->substitute(substit);
     }
     llvm::Value* codegen(IR::Code& code) override {
         llvm::Function* func = code.builder.GetInsertBlock()->getParent();
@@ -181,24 +155,24 @@ class IfTE : public Expr {
         llvm::BasicBlock* else_block = llvm::BasicBlock::Create(code.context, "else", func);
         llvm::BasicBlock* merge_block = llvm::BasicBlock::Create(code.context, "merge", func);
 
-        llvm::Value* cond_value = cond->codegen(code);
+        llvm::Value* cond_ptr = cond->codegen(code);
+        llvm::Value* cond_value = code.builder.CreateLoad(code.types.bool_, cond_ptr);
         code.builder.CreateCondBr(cond_value, then_block, else_block);
 
         code.builder.SetInsertPoint(then_block);
-        llvm::Value* then_value = then->codegen(code);
+        llvm::Value* then_ptr = then->codegen(code);
         llvm::BasicBlock* last_then_block = code.builder.GetInsertBlock();
         code.builder.CreateBr(merge_block);
 
         code.builder.SetInsertPoint(else_block);
-        llvm::Value* else_value = else_->codegen(code);
+        llvm::Value* else_ptr = else_->codegen(code);
         llvm::BasicBlock* last_else_block = code.builder.GetInsertBlock();
         code.builder.CreateBr(merge_block);
 
         code.builder.SetInsertPoint(merge_block);
-        llvm::Type* type = code.resolve_type(inferred_type)->llvm_type(code.context);
-        llvm::PHINode* phi = code.builder.CreatePHI(type, 2, "merged");
-        phi->addIncoming(then_value, last_then_block);
-        phi->addIncoming(else_value, last_else_block);
+        llvm::PHINode* phi = code.builder.CreatePHI(code.types.ptr, 2, "merged");
+        phi->addIncoming(then_ptr, last_then_block);
+        phi->addIncoming(else_ptr, last_else_block);
         return phi;
     };
 };
@@ -213,10 +187,8 @@ class ExprStmt : public Stmt {
     }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
         auto [_, s] = expr->infer_type(env);
-        inferred_type = std::make_shared<SEM::UnitType>();
-        return std::pair(inferred_type, s);
+        return std::pair(std::make_shared<SEM::UnitType>(), s);
     }
-    void substitute_hook(SEM::SubstitPtr substit) override { expr->substitute(substit); }
     llvm::Value* codegen(IR::Code& code) override { return expr->codegen(code); };
 };
 
@@ -233,12 +205,7 @@ class StmtThenExpr: public Expr {
         env.substitute(s1);
 
         auto [expr_type, s2] = expr->infer_type(env);
-        inferred_type = expr_type;
         return std::pair(expr_type, s1->compose(s2));
-    }
-    void substitute_hook(SEM::SubstitPtr substit) override {
-        stmt->substitute(substit);
-        expr->substitute(substit);
     }
     llvm::Value* codegen(IR::Code& code) override {
         stmt->codegen(code);
@@ -257,10 +224,8 @@ class Block : public Expr {
         env.new_scope();
         auto [expr_type, s] = expr->infer_type(env);
         env.pop_scope();
-        inferred_type = expr_type;
         return std::pair(expr_type, s);
     }
-    void substitute_hook(SEM::SubstitPtr substit) override { expr->substitute(substit); }
     llvm::Value* codegen(IR::Code& code) override {
         code.new_scope();
         llvm::Value* value = expr->codegen(code);
@@ -278,16 +243,14 @@ class NamedParam : public Param {
         return os << "NamedParam(" << name << ")";
     }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        inferred_type = SEM::VarType::create();
-        return std::pair(inferred_type, std::make_shared<SEM::Substit>());
+        return std::pair(SEM::VarType::create(), std::make_shared<SEM::Substit>());
     }
 };
 class UnitParam : public Param {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "UnitParam"; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        inferred_type = std::make_shared<SEM::UnitType>();
-        return std::pair(inferred_type, std::make_shared<SEM::Substit>());
+        return std::pair(std::make_shared<SEM::UnitType>(), std::make_shared<SEM::Substit>());
     }
 };
 
@@ -295,7 +258,6 @@ class Func : public Expr {
     std::shared_ptr<Param> param;
     std::shared_ptr<Expr> body;
     SEM::BindingId named_param_binding_id = -1;
-    std::unordered_map<std::string, llvm::Function*> specialized;
   public:
     SEM::Captures captures;
     Func(Param* _param, Expr* _body) : param(_param), body(_body) {}
@@ -318,69 +280,32 @@ class Func : public Expr {
         param_type = param_type->substitute(s1);
 
         auto func_type = std::make_shared<SEM::FuncType>(param_type, body_type);
-        inferred_type = func_type;
-        return std::pair(inferred_type, s1);
+        return std::pair(func_type, s1);
     }
-    void substitute_hook(SEM::SubstitPtr substit) override {
-        param->substitute(substit);
-        body->substitute(substit);
-    }
-    llvm::Value* codegen(IR::Code& code) override {
-        auto type = std::dynamic_pointer_cast<SEM::FuncType>(code.resolve_type(inferred_type));
-        llvm::Function* func = get_specialized(code, type, code.scope, "moo.lambda", -1);
+    llvm::Value* codegen(IR::Code& code) override { return codegen(code, "moo.lambda", -1); }
+    llvm::Value* codegen(IR::Code& code, const std::string& name, SEM::BindingId binding_id) {
+        auto func = code.declare_func(std::format("{}.{}", name, binding_id));
+        bool recursive = captures.ids.erase(binding_id);
+        {
+            llvm::IRBuilderBase::InsertPointGuard guard(code.builder);
+            llvm::BasicBlock* block = llvm::BasicBlock::Create(code.context, "entry", func);
+            code.builder.SetInsertPoint(block);
+
+            IR::ScopePtr old_scope = code.scope;
+            code.new_scope();
+            if (recursive) {
+                code.scope->add_value(binding_id, code.make_closure(func, func->getArg(0)));
+            }
+            captures.unpack_env(func->getArg(0), code);
+            if (named_param_binding_id != -1) {
+                code.scope->add_value(named_param_binding_id, func->getArg(1));
+            }
+
+            code.builder.CreateRet(body->codegen(code));
+            code.scope = old_scope;
+        }
         llvm::Value* env = captures.to_env(code);
         return code.make_closure(func, env);
-    }
-    llvm::Function* get_specialized(
-        IR::Code& code, SEM::FuncTypePtr type, IR::ScopePtr decl_scope,
-        const std::string& name, SEM::BindingId binding_id
-    ) {
-        // Get cached specialization if exists.
-        std::ostringstream oss;
-        oss << *type << ':' << decl_scope->scope_id;
-        std::string cache_key = oss.str();
-        auto it = specialized.find(cache_key);
-        if (it != specialized.end()) { return it->second; }
-
-        // Specialize type.
-        SEM::SubstitPtr old_substit = code.substit;
-        auto substit = code.resolve_type(inferred_type)->unify(type);
-        code.substit = std::make_shared<SEM::Substit>(*old_substit)->compose(substit);
-
-        // Declare func.
-        std::string spec_name = std::format("{}.{}.{}", name, binding_id, cache_key);
-        llvm::Function* func = llvm::Function::Create(
-            type->llvm_signature(code.context), llvm::Function::ExternalLinkage,
-            spec_name, code.module
-        );
-        specialized.emplace(cache_key, func);
-
-        // Codegen body.
-        IR::ScopePtr old_scope = code.scope;
-        code.scope = decl_scope;
-
-        llvm::IRBuilderBase::InsertPointGuard guard(code.builder);
-        llvm::BasicBlock* block = llvm::BasicBlock::Create(code.context, "entry", func);
-        code.builder.SetInsertPoint(block);
-
-        code.new_scope();
-        if (binding_id != -1) {
-            code.scope->add_symbol(binding_id, code.make_closure(func, func->getArg(0)));
-        }
-        captures.unpack_env(func->getArg(0), code);
-
-        code.new_scope();
-        auto named_param = std::dynamic_pointer_cast<NamedParam>(param);
-        if (named_param != nullptr) {
-            code.scope->add_symbol(named_param_binding_id, func->getArg(1));
-        }
-
-        llvm::Value* body_val = body->codegen(code);
-        code.builder.CreateRet(body_val);
-
-        code.scope = old_scope;
-        code.substit = old_substit;
-        return func;
     }
 };
 static Expr* desugar_func(std::vector<Param*>* params, Expr* body) {
@@ -390,43 +315,27 @@ static Expr* desugar_func(std::vector<Param*>* params, Expr* body) {
     delete params;
     return body;
 }
-inline llvm::Value* Identifier::codegen(IR::Code& code) {
-    IR::Symbol symbol = code.scope->get_symbol(binding_id);
-    if (std::holds_alternative<llvm::Value*>(symbol)) {
-        return std::get<llvm::Value*>(symbol);
-    }
-
-    IR::NamedFunc named_func = std::get<IR::NamedFunc>(symbol);
-    auto func_type = std::dynamic_pointer_cast<SEM::FuncType>(code.resolve_type(inferred_type));
-    auto func = named_func.func->get_specialized(
-        code, func_type, named_func.decl_scope.lock(), name, binding_id
-    );
-    return code.make_closure(func, named_func.env);
-};
 
 class Type : public Node {};
 class IntType : public Type {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "IntType"; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        inferred_type = std::make_shared<SEM::IntType>();
-        return std::pair(inferred_type, std::make_shared<SEM::Substit>());
+        return std::pair(std::make_shared<SEM::IntType>(), std::make_shared<SEM::Substit>());
     }
 };
 class BoolType : public Type {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "BoolType"; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        inferred_type = std::make_shared<SEM::BoolType>();
-        return std::pair(inferred_type, std::make_shared<SEM::Substit>());
+        return std::pair(std::make_shared<SEM::BoolType>(), std::make_shared<SEM::Substit>());
     }
 };
 class UnitType : public Type {
   public:
     std::ostream& print(std::ostream& os) const override { return os << "UnitType"; }
     std::pair<SEM::TypePtr, SEM::SubstitPtr> infer_type(SEM::Env &env) override {
-        inferred_type = std::make_shared<SEM::UnitType>();
-        return std::pair(inferred_type, std::make_shared<SEM::Substit>());
+        return std::pair(std::make_shared<SEM::UnitType>(), std::make_shared<SEM::Substit>());
     }
 };
 class FuncType : public Type {
@@ -442,12 +351,7 @@ class FuncType : public Type {
         auto sem_func_type = std::make_shared<SEM::FuncType>(
             arg_type->infer_type(env).first, return_type->infer_type(env).first
         );
-        inferred_type = sem_func_type;
-        return std::pair(inferred_type, std::make_shared<SEM::Substit>());
-    }
-    void substitute_hook(SEM::SubstitPtr substit) override {
-        arg_type->substitute(substit);
-        return_type->substitute(substit);
+        return std::pair(sem_func_type, std::make_shared<SEM::Substit>());
     }
 };
 
@@ -489,24 +393,13 @@ class Binding : public Stmt {
 
         SEM::TypeSchemePtr scheme = expr_type->generalize(env);
         binding_id = env.add_name(name, scheme, binding_id);
-        inferred_type = std::make_shared<SEM::UnitType>();
-        return std::pair(inferred_type, s1);
-    }
-    void substitute_hook(SEM::SubstitPtr substit) override {
-        if (opt_type) { opt_type->substitute(substit); }
-        expr->substitute(substit);
+        return std::pair(std::make_shared<SEM::UnitType>(), s1);
     }
     llvm::Value* codegen(IR::Code& code) override {
-        auto func = std::dynamic_pointer_cast<Func>(expr);
-        if (func != nullptr) {
-            func->captures.ids.erase(binding_id);
-            code.scope->add_symbol(
-                binding_id, IR::NamedFunc{func, func->captures.to_env(code), code.scope}
-            );
-            return nullptr;
-        }
-        llvm::Value* value = expr->codegen(code);
-        code.scope->add_symbol(binding_id, value);
+        auto func_node = std::dynamic_pointer_cast<Func>(expr);
+        llvm::Value* value = (func_node != nullptr) ?
+            func_node->codegen(code, name, binding_id) : expr->codegen(code);
+        code.scope->add_value(binding_id, value);
         return nullptr;
     };
 };
@@ -525,23 +418,19 @@ class Program : public Node {
 
         auto s2 = type->unify(std::make_shared<SEM::IntType>());
 
-        inferred_type = std::make_shared<SEM::IntType>();
         s1->compose(s2);
-
-        substitute_hook(s1);
-        return std::pair(inferred_type, s1);
+        return std::pair(std::make_shared<SEM::IntType>(), s1);
     }
-    void substitute_hook(SEM::SubstitPtr substit) override { expr->substitute(substit); }
     llvm::Value* codegen(IR::Code& code) override {
         code.generate_builtins(builtin_ids);
-        llvm::FunctionType* main_type = llvm::FunctionType::get(code.builder.getInt32Ty(), false);
+        llvm::FunctionType* main_type = llvm::FunctionType::get(code.types.int32, false);
         llvm::Function* main = llvm::Function::Create(
             main_type, llvm::Function::ExternalLinkage, "main", code.module
         );
         llvm::BasicBlock* entry = llvm::BasicBlock::Create(code.context, "entry", main);
         code.builder.SetInsertPoint(entry);
         llvm::Value* ret = expr->codegen(code);
-        code.builder.CreateRet(ret);
+        code.builder.CreateRet(code.builder.CreateLoad(code.types.int32, ret));
         return nullptr;
     }
 };
