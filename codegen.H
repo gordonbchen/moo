@@ -80,14 +80,13 @@ class Code {
         closure = builder.CreateInsertValue(closure, env, {0});
         return builder.CreateInsertValue(closure, func, {1}, "closure");
     }
-    llvm::Value* generate_malloc(llvm::StructType* struct_type) {
+    llvm::Value* generate_malloc(llvm::Type* type) {
         llvm::FunctionType* malloc_type = llvm::FunctionType::get(
             llvm::PointerType::getUnqual(context), {builder.getInt64Ty()}, false
         );
         auto malloc_func = module.getOrInsertFunction("malloc", malloc_type);
-
-        uint64_t struct_size = module.getDataLayout().getTypeAllocSize(struct_type);
-        return builder.CreateCall(malloc_func, {builder.getInt64(struct_size)}, "struct");
+        uint64_t n_bytes = module.getDataLayout().getTypeAllocSize(type);
+        return builder.CreateCall(malloc_func, {builder.getInt64(n_bytes)});
     }
     void generate_builtins(const std::unordered_map<std::string, SEM::BindingId>& builtin_ids) {
         // moo.not.
@@ -192,7 +191,7 @@ class Code {
             outer_type, llvm::Function::ExternalLinkage, name, module
         );
         builder.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", outer_func));
-        auto env = generate_malloc(llvm::StructType::get(context, {builder.getInt32Ty()}, false));
+        auto env = generate_malloc(llvm::Type::getInt32Ty(context));
         builder.CreateStore(outer_func->getArg(1), env);
         builder.CreateRet(make_closure(inner_func, env));
         scope->add_symbol(builtin_ids.at(name), make_closure(outer_func));
